@@ -27,7 +27,7 @@
   "dependencies": {
     "dompurify": "3.4.18",
     "katex": "0.19.1",
-    "mermaid": "12.3.0"
+    "mermaid": "12.4.1"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",
