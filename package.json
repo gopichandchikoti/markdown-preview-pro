@@ -30,7 +30,7 @@
     "mermaid": "12.3.0"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.1",
+    "@playwright/test": "1.65.2",
     "@types/jsdom": "30.0.0",
     "@types/node": "26.6.6",
     "axe-core": "4.14.1",
