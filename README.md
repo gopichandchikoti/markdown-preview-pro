@@ -178,3 +178,7 @@ of Vercel automatic deployment in vercel.json. Publishing requires separate appr
 Repository AGENTS.md uses the supplied v2.6.0 standard with the required main-first synchronization rule;
 .codex/config.toml raises only the project
 instruction budget. The architecture guide records the applicable controls and remaining QA gaps.
+
+## Learning with multi-document courses
+
+For a course supplied as a workspace JSON backup, select **Import workspace**, then **Merge as new copies** to keep existing notes. Expand its folder in Explorer and open the README or roadmap. Use **Preview only** for reading; relative Markdown links such as `lessons/01-http.md` and `../README.md` open matching local documents. Task-list checkboxes update the Markdown itself, so a tracker can retain your progress. Stored image references (`#img-…`) are included in workspace backups. Export a backup periodically. ZIP archives and directory trees are not yet directly importable; prepare a workspace JSON with the folder tree and images, or use Open Markdown files for individual files (relative images need conversion).

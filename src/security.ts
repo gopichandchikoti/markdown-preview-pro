@@ -34,7 +34,16 @@
       });
       for (const link of fragment.querySelectorAll('a')) {
         if (link.getAttribute('href') === '#') { link.removeAttribute('target'); link.removeAttribute('rel'); continue; }
-        const href = safeUrl(link.getAttribute('href') || '');
+        const raw = link.getAttribute('href') || '';
+        // Relative Markdown paths refer to documents in the local workspace, never a network URL.
+        // Reject schemes, absolute paths, query strings, fragments and backslashes.
+        if (/^(?!\/)[^:\\?#\x00-\x1f\x7f]+\.md$/i.test(raw)) {
+          link.dataset.localDocument = raw;
+          link.setAttribute('href', '#');
+          link.removeAttribute('target'); link.removeAttribute('rel');
+          continue;
+        }
+        const href = safeUrl(raw);
         if (href) link.setAttribute('href', href);
         else link.removeAttribute('href');
         link.setAttribute('target', '_blank');
