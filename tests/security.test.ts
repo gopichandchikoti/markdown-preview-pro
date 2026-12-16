@@ -75,3 +75,19 @@ test('stored-image references become data attributes without a src, and look-ali
   assert.ok(fragment.querySelector('.math-inline')); assert.ok(fragment.querySelector('.mermaid-block'));
   window.close();
 });
+
+test('relative Markdown links stay local and untrusted markup cannot set the navigation marker', () => {
+  const window = new JSDOM('').window;
+  const fragment = createSecurity(createDOMPurify(window)).sanitize(
+    '<a href="../README.md">Home</a><a href="lessons/01%20HTTP.md">Lesson</a>' +
+    '<a href="https://example.com/README.md" data-local-document="private.md">External</a>' +
+    '<a href="//example.com/README.md">Protocol relative</a><a href="javascript:bad.md">Unsafe</a>');
+  const links = [...fragment.querySelectorAll('a')];
+  assert.equal(links[0].dataset.localDocument, '../README.md');
+  assert.equal(links[1].dataset.localDocument, 'lessons/01%20HTTP.md');
+  assert.equal(links[0].getAttribute('href'), '#');
+  assert.equal(links[0].hasAttribute('target'), false);
+  for (const link of links.slice(2)) assert.equal(link.dataset.localDocument, undefined);
+  assert.equal(links[4].hasAttribute('href'), false);
+  window.close();
+});
