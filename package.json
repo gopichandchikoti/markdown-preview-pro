@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node dist/tools/server.js",
     "restart": "node dist/tools/restart.js",
-    "build": "tsc && node dist/tools/vendor.js && node dist/tools/content.js && tsc && node dist/tools/copy-assets.js",
+    "build": "tsc && node dist/tools/content.js && tsc && node dist/tools/copy-assets.js && node dist/tools/vendor.js",
     "check": "npm run typecheck && node dist/tools/check.js",
     "test": "node --test dist/tests/*.test.js",
     "e2e": "playwright test",
@@ -39,6 +39,6 @@
     "typescript": "7.0.2"
   },
   "engines": {
-    "node": ">=22.13.0"
+    "node": "^22.23.5"
   }
 }

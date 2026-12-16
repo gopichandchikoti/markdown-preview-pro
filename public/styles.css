@@ -342,7 +342,7 @@
 .preview-content .mermaid-block { margin: 1em 0; padding: 12px; overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-card);
   font: 12.5px/1.5 'Cascadia Code', Consolas, monospace; color: var(--fg-muted); white-space: pre-wrap; }
 .preview-content .mermaid-block.diagram-ready { display: flex; justify-content: center; white-space: normal; font: inherit; color: inherit; }
-.preview-content .mermaid-block svg { max-width: 100%; height: auto; }
+.preview-content .mermaid-block img { max-width: 100%; height: auto; }
 .preview-content .mermaid-block.diagram-error { border-color: var(--danger); }
 .preview-content .mermaid-block.diagram-error::after { content: attr(data-error); display: block; margin-top: 8px; color: var(--danger); font-family: inherit; }
 .preview-content img { max-width: 100%; height: auto; }

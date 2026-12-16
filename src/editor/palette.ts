@@ -33,10 +33,11 @@ function paletteActions():PaletteItem[] {
     ['cmd.exportHtml', 'html', () => exportHtmlPage()],
     ['cmd.print', 'print', () => printPreview()],
     ['cmd.exportWorkspace', 'exp', click('exportWorkspace')],
+    ['cmd.exportActiveBackup', 'exp-active', () => WorkspaceBackup.exportActive()],
     ['cmd.importWorkspace', 'imp', click('importWorkspace')],
     ['cmd.selectMode', 'select', () => { if (w) { w.sidebar(true); w.setSelectMode(true); } }],
     ['cmd.openMd', 'open', click('markdownOpen')],
-    ['cmd.insertImage', 'image', click('imageFile')],
+    ['cmd.insertImage', 'image', () => openImagePicker()],
     ['cmd.shortcuts', 'keys', () => openShortcuts(), 'Ctrl+/'],
   ];
   return items.map(([key, id, run, hint]) => ({ id, label: Content.t(key), group: 'actions' as const, hint, run }));
@@ -140,41 +141,54 @@ function setFocusSide(side:'editor'|'preview') {
 }
 
 async function exportHtmlPage() {
-  if (!MarkdownSecurity.validDocument(editor.value)) { showToast(Content.t('editor.limit')); return; }
-  const fragment = MarkdownSecurity.sanitize(parseMD(editor.value));
-  fragment.querySelectorAll<HTMLImageElement>('img[data-remote-src]').forEach(image => {
-    image.src = image.dataset.remoteSrc || ''; image.removeAttribute('data-remote-src');
-  });
-  fragment.querySelectorAll('button').forEach(button => button.remove());
+  const w = globalThis.Workspace;
+  const active = w && EditorBridge.session(w);
+  const source = active?.content ?? editor.value;
+  const name = (w?.active()?.name || Content.t('export.title')).replace(/\.md$/i, '');
+  if (!MarkdownSecurity.validDocument(source)) { showToast(Content.t('editor.limit')); return; }
+  const fragment = exportFragment(source);
+  let missing = false;
   for (const image of fragment.querySelectorAll<HTMLImageElement>('img[data-local-image]')) {
-    const data = await globalThis.Workspace?.images?.get(image.dataset.localImage || '').catch(() => null);
-    if (data) image.src = data; image.removeAttribute('data-local-image');
+    const data = await w?.images?.get(image.dataset.localImage || '').catch(() => null);
+    if (data) image.src = data;
+    else { missing = true; replaceExportImage(image, 'enhance.imageMissing'); }
+    image.removeAttribute('data-local-image');
   }
   fragment.querySelectorAll<HTMLElement>('.math-inline').forEach(node => { node.textContent = '$' + node.textContent + '$'; });
   fragment.querySelectorAll<HTMLElement>('.math-block').forEach(node => { node.textContent = '$$\n' + node.textContent + '\n$$'; node.style.whiteSpace = 'pre-wrap'; });
   fragment.querySelectorAll<HTMLElement>('.mermaid-block').forEach(node => {
-    const cached = diagramCache.get(diagramKey(node.textContent || ''));
-    if (cached) node.innerHTML = cached; else { const pre = document.createElement('pre'); pre.textContent = node.textContent; node.replaceChildren(pre); }
+    const cached = typeof diagramCache === 'undefined' ? undefined : diagramCache.get(diagramKey(node.textContent || ''));
+    if (cached) renderDiagramImage(node, cached);
+    else { const pre = document.createElement('pre'); pre.textContent = node.textContent; node.replaceChildren(pre); }
   });
-  fragment.querySelectorAll('input[type=checkbox]').forEach(box => box.setAttribute('disabled', ''));
   const holder = document.createElement('div'); holder.append(fragment);
-  const name = (globalThis.Workspace?.active()?.name || Content.t('export.title')).replace(/\.md$/i, '');
   const style = 'body{font:16px/1.65 system-ui,"Segoe UI",sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#151c26}' +
     'h1,h2,h3{line-height:1.25}h1,h2{border-bottom:1px solid #d9e0e8;padding-bottom:.3em}code{background:#eef1f5;padding:.15em .35em;border-radius:4px}' +
     'pre{background:#eef1f5;padding:14px;border-radius:8px;overflow:auto}pre code{background:none;padding:0}' +
     'blockquote{margin:1em 0;padding:.2em 1em;border-left:4px solid #087266;background:#f2f7f6}' +
     'table{border-collapse:collapse}th,td{border:1px solid #d9e0e8;padding:6px 12px}img{max-width:100%}a{color:#087266}';
   const doc = '<!DOCTYPE html>\n<html lang="' + Content.locale + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">' +
     '<title>' + name.replace(/[<>&"]/g, '') + '</title><style>' + style + '</style></head><body>' + holder.innerHTML + '</body></html>\n';
   const link = document.createElement('a');
   link.href = URL.createObjectURL(new Blob([doc], { type: 'text/html' }));
   link.download = name + '.html'; link.click(); URL.revokeObjectURL(link.href);
-  showToast(Content.t('export.html'));
+  showToast(Content.t(missing ? 'export.htmlMissing' : 'export.html'));
 }
-function printPreview() {
+async function printPreview() {
   const main = UI.html('workspaceMain'); const before = main.dataset.layout || 'split';
   main.dataset.layout = 'preview';
   const restore = () => { main.dataset.layout = focusMode ? (UI.button('focusRead').getAttribute('aria-pressed') === 'true' ? 'preview' : 'editor') : before; };
+  const version = EditorBridge.editorVersion();
+  if (typeof renderRichNodes === 'function') {
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    await Promise.race([
+      renderRichNodes([...preview.querySelectorAll<HTMLElement>(RICH_SELECTOR)]),
+      new Promise<void>(resolve => { timer = setTimeout(resolve, 3000); })
+    ]).catch(() => undefined);
+    clearTimeout(timer);
+  }
+  if (EditorBridge.editorVersion() !== version) { restore(); return; }
   window.addEventListener('afterprint', restore, { once: true });
   window.print();
 }

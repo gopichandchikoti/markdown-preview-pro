@@ -22,8 +22,11 @@ export function scanRepository() {
   const findings:Array<{path:string;rule:string}> = [];
   const skipped:string[] = [];
   const files = git(['ls-files','-z','--cached','--others','--exclude-standard']).split('\0').filter(Boolean);
+  let scannedFiles = 0;
   for (const path of files) {
-    const stat = lstatSync(path);
+    const stat = lstatSync(path, { throwIfNoEntry:false });
+    if (!stat) continue; // A deleted worktree file is still covered by the history scan below.
+    scannedFiles++;
     if (stat.isSymbolicLink() || stat.size > MAX_BYTES) { skipped.push(path); continue; }
     findings.push(...scanBytes(path, readFileSync(path)));
   }
@@ -37,7 +40,7 @@ export function scanRepository() {
     const bytes = execFileSync('git', ['cat-file','blob',id], { maxBuffer:MAX_BYTES, windowsHide:true });
     findings.push(...scanBytes('history:' + path, bytes)); scannedBlobs++;
   }
-  return { files:files.length, scannedBlobs, findings, skipped };
+  return { files:scannedFiles, scannedBlobs, findings, skipped };
 }
 if (require.main === module) {
   const result = scanRepository();

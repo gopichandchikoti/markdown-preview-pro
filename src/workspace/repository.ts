@@ -8,6 +8,25 @@
   const O:typeof WorkspaceOrder = node ? require('./order') : root.WorkspaceOrder;
   /** New and moved items go after their siblings: the clock keeps creation order, the floor beats reordered indexes. */
   const last = (siblings:ReadonlyArray<{sortOrder:number}>) => O.nextOrder(siblings, Date.now());
+  const I:typeof WorkspaceImages = node ? require('./images') : root.WorkspaceImages;
+  function updateDocument(doc:WorkspaceDocument|undefined, expectedRevision:string, content:string) {
+    if (!security.validDocument(content)) M.fail('documentLimit');
+    if (!doc || doc.revision !== expectedRevision) M.fail('conflict');
+    return Object.assign(doc, { content, revision:M.id(), updatedAt:Date.now() });
+  }
+  function generationRecord(record:MetadataRecord|undefined) {
+    if (record?.key !== 'generation' || !Number.isSafeInteger(record.value) ||
+        record.value < 1 || record.value >= Number.MAX_SAFE_INTEGER - 1) return M.fail('invalidData');
+    return record;
+  }
+  function write<T>(state:WorkspaceSnapshot, transform:(state:WorkspaceSnapshot)=>T):T {
+    const result = transform(state);
+    M.validateTree(state);
+    const generation = state.meta.find(m => m.key === 'generation');
+    if (!generation || !Number.isSafeInteger(generation.value)) M.fail('invalidData');
+    generation.value++;
+    return result;
+  }
   class Repository {
     db:IDBDatabase;
     constructor(db:IDBDatabase) { this.db = db; }
@@ -23,15 +42,32 @@
     snapshot() {
       return DB.transact(this.db, 'readonly', s => { M.validateTree(s); return s; });
     }
+    async readGeneration() {
+      return generationRecord(await DB.readGeneration(this.db)).value;
+    }
     change<T>(transform:(state:WorkspaceSnapshot)=>T):Promise<T> {
       return DB.transact(this.db, 'readwrite', s => {
         M.validateTree(s);
-        const result = transform(s);
-        M.validateTree(s);
-        const generation = s.meta.find(m => m.key === 'generation');
-        if (!generation || !Number.isSafeInteger(generation.value)) M.fail('invalidData');
-        if (generation) generation.value++;
-        return result;
+        return write(s, transform);
+      });
+    }
+    restoreBackup(backup:BackupData, mode:string, generation:number) {
+      const B:BackupAPI = node ? require('./backup') : root.WorkspaceBackup;
+      const incoming = B.validate(backup);
+      if (!I) {
+        if (incoming.images?.length) return Promise.reject(new M.WorkspaceError('backupMedia'));
+        return this.change(s => B.apply(s, incoming, mode, generation));
+      }
+      const unresolved = I.referencedIds(incoming.documents);
+      for (const image of incoming.images ?? []) unresolved.delete(image.id);
+      return DB.withImages(this.db, 'readwrite', async (state, store) => {
+        M.validateTree(state);
+        if (M.generation(state) !== generation) M.fail('conflict');
+        const ids = await I.stageRestore(store, incoming.images ?? [], unresolved, I.referencedIds(state.documents));
+        for (const doc of incoming.documents) {
+          doc.content = I.rewriteReferences(doc.content, id => ids.get(id) ?? id);
+        }
+        write(state, s => B.apply(s, incoming, mode, generation));
       });
     }
     createFolder(parentId:string|null, name:string) {
@@ -83,12 +119,18 @@
     }
     /** Compare-and-swap: a stale editor can never overwrite another window's revision. */
     save(id:string, expectedRevision:string, content:string) {
-      return this.change(s => {
-        if (!security.validDocument(content)) M.fail('documentLimit');
-        const doc = s.documents.find(d => d.id === id);
-        if (!doc || doc.revision !== expectedRevision) M.fail('conflict');
-        Object.assign(doc, { content, revision: M.id(), updatedAt: Date.now() });
-        return doc;
+      return DB.writeDocument(this.db, id, (doc, generation) => {
+        const saved = updateDocument(doc, expectedRevision, content);
+        generationRecord(generation).value++;
+        return saved;
+      });
+    }
+    saveAttached(id:string, revision:string, content:string, images:readonly ImageRecord[]) {
+      return DB.withImages(this.db, 'readwrite', async (state,store) => {
+        M.validateTree(state);
+        const saved = write(state, s => updateDocument(s.documents.find(d => d.id === id), revision, content));
+        await I.stageNew(store, images);
+        return saved;
       });
     }
     rename(kind:'documents',id:string,name:string,revision:string):Promise<WorkspaceDocument>;

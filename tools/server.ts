@@ -2,44 +2,45 @@ export {};
 'use strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 const root = join(__dirname, '..', '..');
+const publicDir = join(root, 'public');
+const html = readFileSync(join(publicDir, 'index.html'), 'utf8');
+const shellAssets = [...html.matchAll(/(?:src|href)="((?:(?:src|vendor)\/(?:[\w-]+\/)*[\w.-]+\.js|[\w-]+\.css))"/g)];
 const assets = new Map<string, readonly [string, string]>([
-  ['/', ['public/index.html', 'text/html; charset=utf-8']],
-  ['/index.html', ['public/index.html', 'text/html; charset=utf-8']],
-  ['/styles.css', ['public/styles.css', 'text/css; charset=utf-8']],
-  ['/workspace.css', ['public/workspace.css', 'text/css; charset=utf-8']],
-  ['/public/markdown-preview-pro.model.json', ['public/markdown-preview-pro.model.json', 'application/json; charset=utf-8']],
-  ...['dom.js', 'app.js', 'parser.js', 'security.js', 'content.js', 'content-data.js', 'json.js', 'files.js',
-    'workspace/model.js', 'workspace/order.js', 'workspace/db.js', 'workspace/migration.js', 'workspace/images.js', 'workspace/repository.js',
-    'workspace/workspace-state.js', 'workspace/dialog.js', 'workspace/explorer.js', 'workspace/tabs.js',
-    'workspace/actions.js', 'workspace/controller.js', 'workspace/start.js', 'workspace/title.js',
-    'workspace/shortcuts.js', 'workspace/sync.js', 'workspace/backup.js', 'workspace/markdown-files.js',
-    'workspace/markdown-import.js',
-    'editor/render.js', 'editor/enhance.js', 'editor/commands.js', 'editor/layout.js', 'editor/bridge.js', 'editor/start.js', 'editor/palette.js', 'editor/image-insert.js'
-  ].map((name): [string, readonly [string, string]] => ['/src/' + name, ['dist/src/' + name, 'text/javascript; charset=utf-8']]),
-  ['/vendor/purify.min.js', ['vendor/purify.min.js', 'text/javascript; charset=utf-8']],
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/vendor/katex/katex.min.js', ['vendor/katex/katex.min.js', 'text/javascript; charset=utf-8']],
   ['/vendor/katex/katex.min.css', ['vendor/katex/katex.min.css', 'text/css; charset=utf-8']],
   ['/vendor/mermaid/mermaid.min.js', ['vendor/mermaid/mermaid.min.js', 'text/javascript; charset=utf-8']],
 ]);
+assets.set('/public/markdown-preview-pro.model.json', ['markdown-preview-pro.model.json', 'application/json; charset=utf-8']);
+assets.set('/markdown-preview-pro.model.json', ['markdown-preview-pro.model.json', 'application/json; charset=utf-8']);
+for (const [,file] of shellAssets) {
+  const type = file.endsWith('.css') ? 'text/css' : 'text/javascript';
+  assets.set('/' + file, [file, type + '; charset=utf-8']);
+}
+for (const file of ['DOMPurify-LICENSE', 'katex/KaTeX-LICENSE', 'mermaid/Mermaid-LICENSE'])
+  assets.set('/vendor/' + file, ['vendor/' + file, 'text/plain; charset=utf-8']);
 // KaTeX font files are enumerated from the generated vendor folder so the allowlist stays exact.
 try {
-  for (const font of readdirSync(join(root, 'vendor/katex/fonts')).filter(name => name.endsWith('.woff2')))
+  for (const font of readdirSync(join(publicDir, 'vendor/katex/fonts')).filter(name => name.endsWith('.woff2')))
     assets.set('/vendor/katex/fonts/' + font, ['vendor/katex/fonts/' + font, 'font/woff2']);
 } catch { /* Fonts are optional until the first build creates them. */ }
-const csp = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-  "img-src https: http: data:; font-src 'self'; connect-src 'none'; object-src 'none'; " +
-  "base-uri 'none'; form-action 'none'; frame-ancestors 'none';";
+const config = JSON.parse(readFileSync(join(root, 'vercel.json'), 'utf8')) as {
+  headers: Array<{source:string; headers:Array<{key:string;value:string}>}>;
+};
+function deliveryHeaders() {
+  const group = config.headers.find(group => group.source === '/(.*)');
+  if (!group) throw new Error('Missing static delivery headers');
+  return group.headers;
+}
+const headers = deliveryHeaders();
 function createAppServer() {
   return createServer(async (request, response) => {
-    response.setHeader('Content-Security-Policy', csp);
-    response.setHeader('X-Content-Type-Options', 'nosniff');
-    response.setHeader('X-Frame-Options', 'DENY');
-    response.setHeader('Referrer-Policy', 'no-referrer');
+    for (const {key,value} of headers) response.setHeader(key, value);
     response.setHeader('Cache-Control', 'no-store');
-    response.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
     if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(request.headers.host || '')) {
       response.writeHead(403).end('Forbidden host'); return;
     }
@@ -51,7 +52,7 @@ function createAppServer() {
     catch { response.writeHead(400).end(); return; }
     if (!asset) { response.writeHead(404).end('Not found'); return; }
     try {
-      const bytes = await readFile(join(root, asset[0]));
+      const bytes = await readFile(join(publicDir, asset[0]));
       response.setHeader('Content-Type', asset[1]);
       response.writeHead(200).end(request.method === 'HEAD' ? undefined : bytes);
     } catch { response.writeHead(500).end('Asset unavailable. Run npm run build.'); }

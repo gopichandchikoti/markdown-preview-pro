@@ -96,6 +96,7 @@ function copyCode(btn:HTMLButtonElement) {
 // Task toggle
 // ══════════════════════════════════════════════
 function toggleTask(checkbox:HTMLInputElement) {
+  if (editor.disabled) { checkbox.checked = !checkbox.checked; return; }
   const text = editor.value;
   const tasks = [];
   let offset = 0; let fenced = false;
@@ -132,10 +133,27 @@ function exportMarkdown() {
   showToast(a.download);
 }
 
+function replaceExportImage(image:HTMLImageElement, key:string) {
+  const placeholder = document.createElement('span');
+  placeholder.textContent = image.alt || Content.t('image.alt');
+  placeholder.title = Content.t(key);
+  image.replaceWith(placeholder);
+}
+function exportFragment(source:string) {
+  const fragment = MarkdownSecurity.sanitize(parseMD(source));
+  fragment.querySelectorAll<HTMLImageElement>('img[data-remote-src]')
+    .forEach(image => replaceExportImage(image, 'export.remoteOmitted'));
+  fragment.querySelectorAll('button').forEach(button => button.remove());
+  fragment.querySelectorAll('input[type=checkbox]').forEach(box => box.setAttribute('disabled', ''));
+  return fragment;
+}
 function copyHTML() {
   if (!MarkdownSecurity.validDocument(editor.value)) { showToast(Content.t('editor.limit')); return; }
   const holder = document.createElement('div');
-  holder.append(MarkdownSecurity.sanitize(parseMD(editor.value)));
+  const fragment = exportFragment(editor.value);
+  fragment.querySelectorAll<HTMLImageElement>('img[data-local-image]')
+    .forEach(image => replaceExportImage(image, 'export.clipboardImageOmitted'));
+  holder.append(fragment);
   navigator.clipboard.writeText(holder.innerHTML).then(() => showToast(Content.t('editor.htmlCopied')))
     .catch(() => showToast(Content.t('editor.clipboardError')));
 }

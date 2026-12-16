@@ -49,7 +49,7 @@ const commandHandlers:Record<string,()=>void> = {
   "toggleSearch()": () => toggleSearch(),
   "clearEditor()": () => clearEditor(),
   "openPalette()": () => openPalette(),
-  "insertImage()": () => UI.html("imageFile").click(),
+  "insertImage()": () => openImagePicker(),
   "toggleFocus()": () => toggleFocus(),
 
 };

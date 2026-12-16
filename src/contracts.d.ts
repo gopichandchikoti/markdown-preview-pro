@@ -44,24 +44,37 @@ interface ModelAPI {
 interface ImageRecord { id: string; data: string; createdAt?: number }
 interface ImageAdapter {
   put(data: string, id?: string): Promise<string>; get(id: string): Promise<string | null>; all(): Promise<ImageRecord[]>;
-  putMany(images: ReadonlyArray<ImageRecord>): Promise<void>; prune(referenced: ReadonlySet<string>): Promise<void>; count(): Promise<number>;
+  count(): Promise<number>;
 }
 declare var WorkspaceImages: { ImageStore: new (db: IDBDatabase) => ImageAdapter; validData(value: unknown): value is string;
+  checkRaster(bytes:Uint8Array,type:string):void; rasterBlob(data:string):Blob;
+  rewriteReferences(content:string, rewrite:(id:string)=>string):string;
+  readRecord(store:IDBObjectStore,id:string):Promise<ImageRecord|undefined>;
+  stageRestore(store:IDBObjectStore,images:readonly ImageRecord[],unresolved:ReadonlySet<string>,
+    preservedReferences:ReadonlySet<string>):Promise<Map<string,string>>;
+  stageNew(store:IDBObjectStore,images:readonly ImageRecord[]):Promise<void>;
   referencedIds(documents: ReadonlyArray<{ content: string }>): Set<string>; MAX_IMAGES: number; MAX_DATA_URL: number; TYPES: string[]; ID_PATTERN: RegExp };
 interface DatabaseAPI {
   openDatabase(factory?: IDBFactory | null, name?: string): Promise<IDBDatabase>;
   transact<T>(db: IDBDatabase, mode: IDBTransactionMode, transform: (state: WorkspaceSnapshot) => T): Promise<T>;
+  withImages<T>(db:IDBDatabase,mode:IDBTransactionMode,transform:(state:WorkspaceSnapshot,store:IDBObjectStore)=>Promise<T>):Promise<T>;
+  readGeneration(db:IDBDatabase):Promise<MetadataRecord|undefined>;
+  writeDocument(db:IDBDatabase,id:string,
+    update:(doc:WorkspaceDocument|undefined,generation:MetadataRecord|undefined)=>WorkspaceDocument):Promise<WorkspaceDocument>;
 }
 interface RepositoryAdapter {
   db: IDBDatabase;
   db: IDBDatabase;
   initialize(readLegacy: () => string | null, names?: {folder:string;file:string;welcome?:string}): Promise<WorkspaceSnapshot>;
   snapshot(): Promise<WorkspaceSnapshot>;
+  readGeneration():Promise<number>;
   change<T>(transform: (state: WorkspaceSnapshot) => T): Promise<T>;
+  restoreBackup(backup:BackupData,mode:string,generation:number):Promise<void>;
   createFolder(parentId: string | null, name: string): Promise<WorkspaceFolder>;
   createDocument(folderId: string, content?: string, name?: string): Promise<WorkspaceDocument>;
   importDocuments(folderId:string|null, documents:ReadonlyArray<MarkdownImport>):Promise<WorkspaceDocument[]>;
   save(id: string, revision: string, content: string): Promise<WorkspaceDocument>;
+  saveAttached(id:string,revision:string,content:string,images:readonly ImageRecord[]):Promise<WorkspaceDocument>;
   rename(kind: 'documents', id: string, name: string, revision: string): Promise<WorkspaceDocument>;
   rename(kind: 'folders', id: string, name: string, revision?: string): Promise<WorkspaceFolder>;
   rename(kind: EntityKind, id: string, name: string, revision?: string): Promise<WorkspaceFolder | WorkspaceDocument>;
@@ -90,7 +103,7 @@ interface WorkspaceInstance {
   activate(id:string, focus?:boolean): void; close(id:string): Promise<void>; newFile(tab?:boolean): Promise<void>;
   select(selection:SelectionRef): void; expand(id:string, force?:boolean): void; sidebar(visible?:boolean):void;
   sortMode(folderId:string|null): WorkspaceSortMode; setSort(folderId:string, mode:WorkspaceSortMode): void;
-  render():void; broadcast?:()=>void; refreshExternal?:()=>Promise<void>;
+  render():void; updateSaveStatus(id?:string):void; broadcast?:()=>void; refreshExternal?:()=>Promise<void>;
   realSave?: RepositoryAdapter['save'];
 }
 interface DialogOptions {
@@ -104,7 +117,7 @@ interface BackupAPI {
   readBackup(file:Pick<Blob,'size'|'stream'>):Promise<Uint8Array>;
   encode(snapshot:Pick<WorkspaceSnapshot,'folders'|'documents'>, images?:ReadonlyArray<ImageRecord>):BackupData;
   apply(state:WorkspaceSnapshot, backup:BackupData, mode:string, generation:number):void;
-  bind():void; exportWorkspace():Promise<void>; download(value:string,name:string,type?:string):void;
+  bind():void; exportWorkspace():Promise<void>; exportActive():Promise<void>; download(value:string,name:string,type?:string):void;
 }
 declare var ContentModel: ContentModelShape;
 declare var Content: ContentAdapter;
@@ -121,10 +134,11 @@ declare var WorkspaceState: {
   write(value:WorkspaceView, storage?:Pick<Storage,'setItem'>):boolean;
 };
 declare var Workspace: WorkspaceInstance;
-declare var WorkspaceController: {start():Promise<WorkspaceInstance|null>; Controller:new(r:RepositoryAdapter,s:WorkspaceSnapshot)=>WorkspaceInstance};
+declare var WorkspaceController: {start(beforeRestore?:()=>void):Promise<WorkspaceInstance|null>; Controller:new(r:RepositoryAdapter,s:WorkspaceSnapshot)=>WorkspaceInstance};
 declare var EditorBridge: {
   session(w:WorkspaceInstance,id?:string|null):DocumentSession|null;
   capture(w:WorkspaceInstance):void; restore(w:WorkspaceInstance):void; changed(w:WorkspaceInstance|undefined):void;
+  editorVersion():number;
   flush(w:WorkspaceInstance,id?:string|null):Promise<boolean>; flushAll(w:WorkspaceInstance):Promise<boolean>;
   start(w:WorkspaceInstance):void; status(w:WorkspaceInstance):void; unavailable():void;
 };
@@ -134,7 +148,7 @@ declare var WorkspaceShortcuts: {bind(w:WorkspaceInstance):void};
 declare var WorkspaceSync: {start(w:WorkspaceInstance):void};
 declare var WorkspaceBackup: BackupAPI;
 declare var FileBytes: {
-  read(file:Pick<Blob,'size'|'stream'>, options:{maxBytes:number;overflowCode:string}):Promise<Uint8Array>;
+  read(file:Pick<Blob,'size'|'stream'>, options:{maxBytes:number;overflowCode:string}):Promise<Uint8Array<ArrayBuffer>>;
 };
 declare var MarkdownFiles: {
   read(files:ReadonlyArray<MarkdownFile>):Promise<MarkdownImport[]>; MAX_FILE_BYTES:number; MAX_BATCH_BYTES:number;

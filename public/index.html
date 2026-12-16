@@ -141,6 +141,11 @@
         <div class="tab-bar"><button id="previousTab" data-text="glyph.previous" data-label="workspace.previous"></button><div id="documentTabs" data-label="workspace.tabs"></div><button id="nextTab" data-text="glyph.next" data-label="workspace.next"></button><button id="tabNew" data-text="glyph.plus" data-label="workspace.newFile"></button></div>
         <div class="workspace-feedback"><span id="saveStatus" role="status"></span><button id="retryStorage" data-text="common.retry"></button><select id="layoutSelect" data-label="layout.label"><option value="split" data-text="layout.split"></option><option value="editor" data-text="layout.editor"></option><option value="preview" data-text="layout.preview"></option></select></div>
         <p id="workspaceNotice" role="status"></p>
+        <div id="recoveryDraft" class="workspace-feedback" hidden>
+          <span role="status" id="recoveryDraftStatus"></span>
+          <button type="button" id="retryRecoveryDraft" data-text="recovery.retry"></button>
+          <button type="button" id="downloadRecoveryDraft" data-text="recovery.download"></button>
+        </div>
         <div id="conflictActions" hidden=""><button id="keepLocal" data-text="conflict.keep"></button><button id="reloadRemote" data-text="conflict.reload"></button></div>
         <div id="titleSuggestion" hidden=""><span id="suggestedName"></span><button id="acceptTitle" data-text="title.accept"></button><button id="dismissTitle" data-text="title.dismiss"></button><button id="revertTitle" data-text="title.revert" hidden=""></button></div>
         <div id="emptyWorkspace" hidden=""><p data-text="workspace.empty"></p><button id="emptyNew" data-text="workspace.newFile"></button></div>

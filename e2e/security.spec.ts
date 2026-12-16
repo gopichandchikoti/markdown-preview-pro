@@ -49,3 +49,26 @@ test('supports keyboard controls and narrow layout without script policy violati
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect(violations).toEqual([]);
 });
+test('standalone HTML keeps remote images inert even when opened', async ({ page, context }) => {
+  let requests = 0;
+  await context.route('http://127.0.0.1:44916/pixel.gif', route => {
+    requests++;
+    return route.fulfill({ status:200, contentType:'image/gif',
+      body:Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64') });
+  });
+  await page.goto('/');
+  await page.waitForFunction(() => Boolean(globalThis.Workspace));
+  await page.locator('#editor').fill('![Remote](http://127.0.0.1:44916/pixel.gif)');
+  await expect(page.getByRole('button', { name:/Load remote image/ })).toBeVisible();
+  const downloading = page.waitForEvent('download');
+  await page.evaluate(() => exportHtmlPage());
+  const download = await downloading;
+  const file = await download.path();
+  const { pathToFileURL } = require('node:url');
+  const exported = await context.newPage();
+  await exported.goto(pathToFileURL(file).href);
+  expect(requests).toBe(0);
+  expect(await exported.locator('img[src]').count()).toBe(0);
+  await page.getByRole('button', { name:/Load remote image/ }).click();
+  await expect.poll(() => requests).toBe(1);
+});

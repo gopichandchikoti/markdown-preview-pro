@@ -269,6 +269,9 @@ body.focus-mode .toolbar, body.focus-mode #explorer, body.focus-mode .tab-bar, b
 body.focus-mode .status-bar, body.focus-mode .panel-header, body.focus-mode #titleSuggestion, body.focus-mode .outline-panel { display: none !important; }
 body.focus-mode #editor, body.focus-mode #preview { max-width: 760px; margin-inline: auto; padding: 8vh 28px; font-size: 16px; line-height: 1.8; }
 body.focus-mode .editor-panel, body.focus-mode .preview-panel { width: 100% !important; }
+body.focus-mode #recoveryDraft:not([hidden]) { display: flex !important; }
+body.focus-mode .workspace-feedback.has-recovery { display: flex !important; }
+body.focus-mode .workspace-feedback.has-recovery #layoutSelect { display: none; }
 body.focus-mode .content { background: var(--bg-card); }
 
 /* ---- Drag and drop ---- */

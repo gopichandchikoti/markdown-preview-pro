@@ -31,42 +31,76 @@
       };
     });
   }
-  /** One serialized transaction. The synchronous transform must never await external work.
-   * @param {IDBDatabase} db @param {IDBTransactionMode} mode @param {Function} transform */
   function transact<T>(db:IDBDatabase, mode:IDBTransactionMode, transform:(state:WorkspaceSnapshot)=>T):Promise<T> {
+    return run(db, mode, transform);
+  }
+  function withImages<T>(db:IDBDatabase, mode:IDBTransactionMode,
+    transform:(state:WorkspaceSnapshot,store:IDBObjectStore)=>Promise<T>):Promise<T> {
+    return run(db, mode, (state, tx) => transform(state, tx.objectStore('images')), true);
+  }
+  // Async callbacks may await only requests issued by this transaction.
+  function run<T>(db:IDBDatabase, mode:IDBTransactionMode,
+    transform:(state:WorkspaceSnapshot,tx:IDBTransaction)=>T|Promise<T>, media = false):Promise<T> {
+    const tx = db.transaction(media ? [...STORES, 'images'] : STORES, mode);
+    return complete(tx, async () => {
+      const [folders, documents, meta] = await Promise.all([
+        requestResult<WorkspaceFolder[]>(tx.objectStore('folders').getAll()),
+        requestResult<WorkspaceDocument[]>(tx.objectStore('documents').getAll()),
+        requestResult<MetadataRecord[]>(tx.objectStore('workspaceMeta').getAll())
+      ]);
+      const state = { folders, documents, meta };
+      const before = mode === 'readonly' ? null : structuredClone(state);
+      const result = await transform(state, tx);
+      if (before) writeChanges(tx, before, state);
+      return result;
+    });
+  }
+  function writeChanges(tx:IDBTransaction, before:WorkspaceSnapshot, state:WorkspaceSnapshot) {
+    const keyOf = (record:WorkspaceFolder|WorkspaceDocument|MetadataRecord) => 'key' in record ? record.key : record.id;
+    for (const [index, key] of (['folders', 'documents', 'meta'] as const).entries()) {
+      const store = tx.objectStore(STORES[index]);
+      const previous = new Map(before[key].map(r => [keyOf(r), JSON.stringify(r)]));
+      for (const record of state[key]) {
+        const id = keyOf(record);
+        if (previous.get(id) !== JSON.stringify(record)) store.put(record);
+        previous.delete(id);
+      }
+      for (const id of previous.keys()) store.delete(id);
+    }
+  }
+  function complete<T>(tx:IDBTransaction, operation:()=>Promise<T>):Promise<T> {
     return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORES, mode);
       let result:T;
       let failure:unknown;
       tx.oncomplete = () => resolve(result);
       tx.onabort = () => reject(failure || tx.error || new Error('transactionFailed'));
-      const reads = [requestResult<WorkspaceFolder[]>(tx.objectStore('folders').getAll()),
-          requestResult<WorkspaceDocument[]>(tx.objectStore('documents').getAll()),
-          requestResult<MetadataRecord[]>(tx.objectStore('workspaceMeta').getAll())] as const;
-      Promise.all(reads).then(([folders, documents, meta]) => {
-        const state = { folders, documents, meta };
-        const before = structuredClone(state);
-        result = transform(state);
-        if (mode === 'readonly') return;
-        for (const [index, key] of (['folders', 'documents', 'meta'] as const).entries()) {
-          const store = tx.objectStore(STORES[index]);
-          const keyOf = (record:WorkspaceFolder|WorkspaceDocument|MetadataRecord) => 'key' in record ? record.key : record.id;
-          const previous = new Map(before[key].map(r => [keyOf(r), JSON.stringify(r)]));
-          for (const record of state[key]) {
-            const id = keyOf(record);
-            if (previous.get(id) !== JSON.stringify(record)) store.put(record);
-            previous.delete(id);
-          }
-          for (const id of previous.keys()) store.delete(id);
-        }
-      }).catch(error => {
+      operation().then(value => { result = value; }).catch(error => {
         failure = error;
         try { tx.abort(); }
-        catch (abortError) { if (!(abortError instanceof DOMException && abortError.name === 'InvalidStateError')) reject(abortError); }
+        catch { reject(error); }
       });
     });
   }
-  const api = { openDatabase, transact };
+  function readGeneration(db:IDBDatabase) {
+    const tx = db.transaction('workspaceMeta');
+    return complete(tx, () => requestResult<MetadataRecord|undefined>(tx.objectStore('workspaceMeta').get('generation')));
+  }
+  function writeDocument(db:IDBDatabase, id:string,
+    update:(doc:WorkspaceDocument|undefined, generation:MetadataRecord|undefined)=>WorkspaceDocument) {
+    const tx = db.transaction(['documents', 'workspaceMeta'], 'readwrite');
+    return complete(tx, async () => {
+      const documents = tx.objectStore('documents');
+      const meta = tx.objectStore('workspaceMeta');
+      const [doc, generation] = await Promise.all([
+        requestResult<WorkspaceDocument|undefined>(documents.get(id)),
+        requestResult<MetadataRecord|undefined>(meta.get('generation'))
+      ]);
+      const saved = update(doc, generation);
+      documents.put(saved); meta.put(generation);
+      return saved;
+    });
+  }
+  const api = { openDatabase, transact, withImages, readGeneration, writeDocument };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.WorkspaceDB = api;
 })(globalThis);
