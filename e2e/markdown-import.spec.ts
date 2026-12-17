@@ -28,13 +28,16 @@ test('dropped Markdown opens a persistent filename-owned tab with safe preview a
   await expect(page.locator('#acceptTitle')).toBeHidden();
 });
 test('picker imports multiple files into the selected folder and resolves repeated names without replacement', async ({ page }) => {
+  // Arm the chooser listener first: Playwright enables file-chooser interception asynchronously, so a listener
+  // added just before the key press can miss a chooser the page opened correctly.
+  const chooser = page.waitForEvent('filechooser');
   await page.goto('/'); await page.waitForFunction(() => Boolean(globalThis.Workspace));
   const destination = await page.evaluate(async () => {
     const folder = await Workspace.repository.createFolder(Workspace.snapshot.folders[0].id, 'Imported notes');
     await Workspace.refresh(); Workspace.select({ kind:'folders', id:folder.id }); return folder.id;
   });
   await page.locator('#markdownOpen').focus();
-  const chooser = page.waitForEvent('filechooser'); await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
   await (await chooser).setFiles([{name:'Meeting.md',mimeType:'text/plain',buffer:Buffer.from('# Agenda')},
     {name:'Empty.md',mimeType:'',buffer:Buffer.from('')}]);
   await expect(page.getByRole('tab')).toHaveCount(3);
