@@ -17,6 +17,7 @@
 13. Requirements traceability and dated evidence
 14. Limits and extension rules
 15. Standard v2.6.0 applicability review
+16. Production review enhancements
 
 ## 1. Scope and boundaries
 
@@ -24,7 +25,8 @@ Enhance the existing browser editor for a single browser profile’s local Markd
 toolbar, themes, search, outline, tasks, statistics, downloads, HTML copy and image consent. No accounts,
 backend database, cloud/AI/telemetry, native filesystem integration, installation package, payments or
 cross-device synchronization. Native adapters, HTTP mutation APIs and service operations are N/A.
-The loopback Node server serves static allowlisted assets only. Node 22.13+; npm lock is authoritative.
+The loopback Node server serves allowlisted files from the built `public/` artifact. Build and verify
+with Node 22.23.5 or a later Node 22 patch. The npm lock supplies runtime and development dependencies.
 Product version 1.0.0 is owned by package.json; database schema and backup version are separately v1.
 
 ## 2. Overview and decisions
@@ -104,15 +106,17 @@ This copies files into IndexedDB; native file handles, write-back and directory 
 
 ## 4. Data model and migration
 
-Database md-preview-pro-workspace, schema v1. Upgrade creates folders/documents/workspaceMeta stores in
-the upgrade transaction. IDs are opaque stable strings. UTC millisecond timestamps and nonnegative sort
-orders are validated. Folder parentId is null for the workspace root; files always reference a folder.
+Database `md-preview-pro-workspace`, physical IndexedDB schema v4. The initialization marker and portable
+backup each use version 1. Upgrades create the stores in the upgrade transaction. Version 3 introduced
+images and v4 removed the retired versions store. IDs are opaque stable strings. UTC millisecond
+timestamps and nonnegative sort orders are validated. Files always reference a folder.
 
 | Store | Fields / invariant |
 |---|---|
 | folders | id, parentId, name, createdAt, updatedAt, sortOrder; acyclic, maximum 64 levels |
 | documents | id, folderId, name, titleMode auto/manual, content, revision, timestamps, sortOrder |
 | workspaceMeta | initialized with schemaVersion/defaultFolderId/initialDocumentId/legacyImported; generation |
+| images | id, bounded raster data URL, createdAt. Capacity is 300 records across writes |
 
 Maximum 10,000 entities combined. Sibling names are case-insensitive and unique per kind. Folder/file
 names may coincide. Names are NFC, trimmed, at most 100 characters; unsafe path/control/device names are
@@ -120,8 +124,21 @@ rejected. Files normalize the .md extension. Duplication adds a numbered suffix 
 subtree to independent folder/document IDs while preserving content. Ordinary
 writes preserve the original 200,000 character / 10,000 line / 10,000 character-per-line limits.
 
+Explorer order (src/workspace/order.ts) is deterministic. Each folder lists its folders, then its files.
+Custom order, the default, sorts by stored sortOrder, then natural name (Intl.Collator `en`, numeric,
+base sensitivity: Day 2 before Day 10), then ID. Name A-Z/Z-A and created/modified newest/oldest
+modes fall back to natural name, custom order and ID. Original/imported order and custom order are one
+mode: reordering rewrites sortOrder. A folder's mode is device UI state (WorkspaceView.sort, keyed by
+folder ID; custom is stored as no entry; unknown folders/modes are dropped on load). Top-level folders
+always use custom order. New, moved and duplicated items go after their siblings
+(max(now, largest sibling sortOrder + 1)). A Markdown batch is ranked by natural name; tabs still open in
+picked order. Folder duplication keeps every inner sortOrder. Backups already carry sortOrder, so
+export, merge and replace keep order; existing data displays correctly without reimport.
+Reordering (drag before/after, Alt+Up/Down) writes the visible order. A folder shown by name or date
+switches to custom order and says so.
+
 Initialization reads md-preview-pro-content only when the transactional initialized marker is absent.
-A null check distinguishes missing from empty. One My Notes folder and one blank/imported Untitled 1.md
+A null check distinguishes missing from empty. One My Notes folder and one guide or imported Untitled 1.md
 are inserted with the marker in one readwrite transaction; serialized multi-window initialization cannot
 create duplicates. Legacy content is neither trimmed nor bounded during migration. A subsequent read
 verifies the imported content. Abort rolls back both records and marker. The legacy key is never removed
@@ -129,16 +146,25 @@ or updated by this workspace. md-preview-theme is preserved. Fresh reloads do no
 
 ## 5. Repository contracts
 
-All mutations are serialized IndexedDB transactions over all three stores; transforms are synchronous
-and must never wait for network/user/UI work. Transactions resolve only on complete and reject on abort.
-Validate before and after mutation. No partial writes are used to repair invalid data automatically.
+Tree mutations validate before and after their transforms. An ordinary save reads one document and one
+generation record. Restore and image insertion include the images store in the write transaction.
+Transactional callbacks await only IndexedDB requests issued in that transaction. Image decoding and
+confirmation happen before opening it. Transactions resolve on completion and reject on abort.
 
 CreateDocument validates its content and folder reference. Save requires the exact current revision;
 rename/move of documents also require the current revision. Each successful write creates a new UUID
 revision. Folder moves validate the complete resulting graph, preventing self/descendant moves. Delete
 requires the workspace generation captured before confirmation and removes subtree files atomically.
 Restore uses the same generation protection and changes imported revisions to invalidate old editors.
-Failures use internal semantic error codes; UI resolves bounded actionable model messages.
+Failures use internal semantic error codes; UI resolves bounded actionable model messages. Validation
+errors may carry a detail (record name, clipped to 80 printable characters, and field). When the model has
+an `error.<code>.detail` message, the notice names the record, for example a backup file name without .md
+(code missingExtension) or a field with an invalid value.
+
+Reorder(kind, parentId, orderedIds, moved?) must list every current same-kind sibling exactly once; a
+stale or partial list is refused as conflict, so a window cannot hide items another window added.
+With moved, the item is re-parented in the same transaction after the usual revision check (documents
+get a new revision). Reordering alone changes no revision or updatedAt.
 
 ImportDocuments accepts a destination folder ID (or null for My Notes) and 1-32 name/content pairs.
 The repository validates document limits, names, references and total entity limits, assigns new IDs
@@ -151,8 +177,8 @@ It changes no schema or legacy migration markers; existing files, drafts and rev
 Toolbar → shared tab strip → status/layout/suggestion feedback → editor/preview, with Explorer on the
 left and the existing optional outline on the right. On narrow widths Explorer is a dismissible drawer;
 main content is inert while it covers the workspace. Resizing/orientation changes refresh that boundary.
-New File uses the selected folder; + falls back to the active file’s parent, then My Notes. No template
-content is injected. Reopening a file reuses its tab; closing never deletes persistent content. Explicit
+New File uses the selected folder and starts with the guide. The + button falls back to the active
+file’s parent, then My Notes. Reopening a file reuses its tab. Closing a tab retains its file. Explicit
 empty tabs remain empty on reload; stale references reconcile to a valid document when available.
 
 Sessions map document ID to body, base revision, selection/direction, horizontal/vertical editor scroll,
@@ -166,11 +192,14 @@ wrap, sync and outline. Narrow windows initially close Explorer. Preference fail
 
 300 ms debounced save; drain on tab close, pagehide and hidden visibility. beforeunload warns about dirty
 sessions as a last defense. Saved is displayed only after transaction completion. A failed or oversized
-write keeps the body in memory with retry/export. Retry of unavailable startup storage preserves the
-recovery editor. Blocked opens report failure after a bounded wait; versionchange closes old connections.
+write keeps the body in memory with retry/export. A single storage Retry captures the latest edited
+fallback at the transition to the reopened workspace. It saves the recovery copy through the bounded
+batch import path under a new ID. A failed copy stays in memory with a dedicated Markdown download and
+save action. Blocked opens report failure after a bounded wait. Versionchange closes old connections.
 
 BroadcastChannel carries invalidation only, never document bodies. Focus and two-second visible-window
-polling re-read IndexedDB even without BroadcastChannel. In-flight saves/activity prevent stale refresh
+polling first read only the durable generation record. A changed generation triggers a snapshot read.
+In-flight saves/activity prevent stale refresh
 results from replacing newer editor sessions. Dirty editors compare their base token to remote tokens;
 CAS remains the final transaction guard. Local recovery writes a new document without overwriting the
 remote original. Reload remote requires explicit confirmation; external deletion can also be recovered.
@@ -184,18 +213,22 @@ JavaScript; a crash before a commit can lose the last debounce interval or faile
 ## 8. Backup and restore
 
 Versioned UTF-8 JSON: format md-preview-pro, version 1, metadata.schemaVersion 1, folder and document
-arrays. Normal export reads committed storage and includes extra copies of dirty sessions. Recovery
-export remains available if initialization fails. Exceptional invalid records use explicitly named raw
-recovery JSON. Exports contain private text; the user chooses where to keep/protect/delete those files.
+arrays and optional image records. Normal export reads the tree and its required images together in one
+read-only transaction and includes recovery copies of outstanding drafts. Unreadable media or an export
+above the import bound yields a separately named manual text recovery file. Users can export one note
+and its attachments from the command palette. Recovery export remains available if initialization fails.
 
 Import bounds file.size and actual streamed bytes at 32 MiB before retaining each chunk,
 cancels the reader on failure, and limits retained chunks to 65,536. It rejects invalid UTF-8/JSON, duplicate JSON keys,
 excessive JSON nesting, bad IDs/types/names/references/cycles/counts. Oversized legacy bodies may be
 restored within the backup byte bound without parsing them. Only contract fields are copied. Counts and
-Merge/Replace choices precede confirmation; cancellation changes nothing. Merge remaps all IDs and
-resolves root-folder collisions. Replace is atomic and refuses stale generations/unsaved drafts.
-Exceptionally large legacy exports may exceed the import bound; the UI warns and individual Markdown
-exports remain available. No ZIP dependency, encryption or automatic remote backup is included.
+Merge/Replace choices precede confirmation. Merge remaps imported tree IDs and resolves root-folder
+collisions. Version 1 archives with unresolved references disclose the count in the preview. Imports
+reject duplicate image IDs, invalid MIME/signatures, excessive decoded dimensions and failed browser
+decodes. Conflicting media IDs receive new IDs and only imported Markdown image destinations are
+rewritten. Replace checks the generation again inside the four-store transaction. It pauses local
+editing during commit and retains old attachment blobs for open windows. References to the same ID
+and identical stored data reuse the existing record. The 300-record cap includes retained blobs.
 
 Individual `.md` imports accept UTF-8 text, including empty files, BOM and original line endings.
 The shared reader rejects metadata/actual-byte overflow before retaining chunks and cancels failed
@@ -224,8 +257,14 @@ No identity/role system exists; profile users can read local data. No server wri
 Flow remains source → bounded parser → DOMPurify allowlist → detached DOM → preview. HTML copy shares
 that sanitizer. Scripts, event handlers, SVG, embedded documents, forms, unsafe inputs, clobbering IDs/
 names and unsafe URL schemes are removed. Tasks/code controls use delegated listeners. Every remote
-image loses src before insertion; only an explicit per-image action can assign a validated HTTP(S) URL.
+image loses src before insertion. An explicit per-image action can assign a validated HTTP(S) URL.
+Clipboard HTML uses image descriptions. Standalone HTML embeds local images, uses placeholders for
+remote or missing images and declares an image-only data URL policy. Mermaid output is displayed in an
+SVG image context with strict renderer configuration. Print uses the preview and its consent state.
 Links permit HTTP(S)/mailto/relative URLs without credentials and use noopener/noreferrer.
+DOMPurify is locked at 3.5.1 (fixes advisory GHSA-hrxw-jjj6-2g2j, which made `npm audit` fail CI on
+3.4.x). Since 3.5, sanitize can return null for input it cannot parse; the preview then fails closed with
+an empty fragment, never raw markup.
 
 | Data | Destination | Purpose / trigger | Retention / control |
 |---|---|---|---|
@@ -236,10 +275,10 @@ Links permit HTTP(S)/mailto/relative URLs without credentials and use noopener/n
 | Image URL/IP | Chosen HTTP(S) image host | Per-image Load remote image | Host-controlled; no referrer |
 | Link URL/IP | Followed host | Explicit navigation | Destination-controlled; no referrer |
 
-The server keeps exact asset paths (including every new module/model), Host checks, GET/HEAD-only methods,
-loopback binding, no-store, CSP without inline script, frame denial, nosniff and no-referrer. connect-src
-remains none; there is no runtime translation fetch or outbound API. Inline styles remain allowed for
-existing splitter/layout behavior. Public TLS hosting is unverified. Sanitizer tests are scoped controls,
+The server keeps an exact asset allowlist, Host checks, GET/HEAD-only methods, loopback binding and
+no-store. `vercel.json` supplies the static headers used by the local server and configures `public/`
+as the build output. The CSP disallows inline script, framing and outbound API connections. It permits
+inline styles for layout and KaTeX. Public hosting remains unverified for this revision. Sanitizer tests are scoped controls,
 not ASVS/security certification. Relevant ASVS 5.0 concerns: encoding/sanitization, URL/file validation,
 configuration and client data protection; a full control-ID audit was not performed.
 
@@ -277,12 +316,11 @@ parity/placeholder failures and preference corruption. More languages/language-s
 
 ## 12. Build, tests and delivery
 
-npm ci installs the locked dependencies. npm run build runs strict TypeScript 7.0.2 compilation, prepares
-DOMPurify/license and bundled model source/data, then compiles again. Browser/Node output lives in dist/,
-which is ignored. The build copies compiled browser assets into ignored public/src and public/vendor
-for static hosting. The source shell/styles live in public/. The exact loopback allowlist maps existing
-/src/*.js URLs to compiled files under dist/src/ and serves the shell/styles from public/.
-Only the unchanged DOMPurify distribution is maintained as vendor JavaScript.
+npm ci installs the locked dependencies. npm run build compiles TypeScript 7.0.2, bundles model data,
+and prepares the static artifact in public/. It copies the locked DOMPurify, KaTeX and Mermaid assets
+and their license files into public/vendor. The loopback server serves built bytes from public/ and
+reads its core allowlist from the shell. The restart helper propagates a bind failure on an occupied
+port. It leaves the existing listener reachable.
 npm run typecheck runs tsc --noEmit with strict/noEmitOnError. npm run check typechecks, syntax-checks
 compiled files and validates HTML content references.
 npm test runs domain/security tests using Node and dev-only fake-indexeddb. npm run e2e uses fresh
@@ -308,7 +346,7 @@ checked 2026-11-17. This preserves the existing published demo while source revi
 Baseline: revision 5e8c6d850ca31584151031d29d07112e491a209a, Windows, Node 22.13.1/npm 10.9.2.
 The working tree already contained uncommitted security refactoring, tests, docs, CI and vendor assets;
 these were preserved. Historical 2026-11-07 clean-tree/test statements describe the earlier audit only.
-Current run date: 2026-11-17. Final delivery uses the authorized feature branch/PR.
+This evidence covers the initial workspace rollout on 2026-11-17.
 
 | Capability | Acceptance | Owner | Status / evidence | Risk |
 |---|---|---|---|---|
@@ -320,6 +358,7 @@ Current run date: 2026-11-17. Final delivery uses the authorized feature branch/
 | Phase 5 reliability | External sync, conflicts, quota/retry | sync/bridge | Passed 7 browser journeys before backup | Uncommitted crash loss possible |
 | Phase 6 backup/QA | Round trip, invalid import, migration/storage and responsive QA | backup/tests/e2e | Final evidence below | 32 MiB import bound |
 | Markdown drop/picker | Original filename tab, preview, durable copy, safe batch failure/collisions | files/markdown-files/markdown-import/repository | Verified: 6 Node and 6 browser journeys | UTF-8/size limits; no native write-back |
+| Explorer ordering (P0) | Deterministic natural order, 7 modes, per-folder choice, drag/keyboard reorder, order kept by import/duplicate/move/backup, named backup errors | order/explorer/actions/repository/model/backup | Verified 2026-12-15: regression failed on main c98b578 (storage order), then 24 new Node and 6 new Edge tests passed, including the real 35-document course backup (env-gated) | Sort choice is per device; root folders use custom order only |
 
 Markdown import enhancement, 2026-11-17: baseline 0b9782d, integrated with origin/main a83674a after
 the earlier workspace PR was merged and main moved the static shell/styles into public/. Standard
@@ -431,3 +470,69 @@ Hosted Linux/Chromium verification for timing-fix commit 08c3ab8 succeeded on bo
 [push CI](https://github.com/gopichandchikoti/markdown-preview-pro/actions/runs/44218002902).
 Final acceptance also added atomic folder-subtree duplication with a unit independence check and a
 real-browser Explorer journey. The final expanded local suites contain 24 Node and 20 Edge tests.
+
+## 16. Production review enhancements
+
+November 30, 2026. Synced with `origin/main` at `c98b578bbf6901fc54085daff9e953e61e6b9b59`.
+The reliability work is on `enhancement/workspace-recovery`. The responsive design has its own
+local checkout based on the same revision. Both use synthetic browser storage and loopback serving.
+
+| Capability | Acceptance | Owner | Local evidence | Remaining risk |
+|---|---|---|---|---|
+| Storage Retry | Preserve original ID, revision and body. Save a genuine fallback edit once as a new note | editor/bridge, workspace/controller and repository | Edge reproduced the overwritten guide on main. Four regressions cover untouched guide and legacy text, edits while Retry opens, empty drafts, failure download and retry | Uncommitted drafts live in browser memory |
+| Restore and backup | Four-store commit or rollback, retained original media and export of dirty drafts | workspace/backup, repository, db and images | Edge reproduced the prior destructive merge and false success. The candidate preserves collision bytes, rolls back on a live transaction abort, rejects stale confirmation and restores a dirty draft with an image in a fresh context | Stored detached attachments count toward capacity. Each portable backup is bounded at 32 MiB |
+| Attachment insertion | Stable document and selection through conversion. Atomic image/reference commit and capacity admission | editor/image-insert, repository and images | Edge reproduced a wrong-tab paste on main. The candidate cancels it without changing either note or the image store. Two real IndexedDB connections admit one attachment at 299 stored images | Automatic reclamation depends on establishing open-window and recoverable-draft ownership |
+| Preview and HTML | Per-image remote consent, inert standalone export and a stable filename | editor/commands, palette and enhance | Edge observed a request when opening the baseline HTML. The candidate made zero requests before consent and one after the preview action. A delayed export retained the original filename and image across a tab switch. Literal code and footnote regressions passed | Clipboard uses image descriptions. A diagram may export as source when its rendered image is unavailable |
+| Static delivery | Serve built bytes and applicable headers, include licenses, and refuse to stop unrelated listeners | vercel.json and tools | Asset tests compare served files with the public artifact and exercise an occupied Node listener. Browser tests exercise the shared header policy on loopback | Hosting configuration and rollback access require owner verification |
+
+The ordinary save path now reads one document and its generation record. Unchanged sync checks fetch
+only the generation. Input changes update save status without replacing unrelated explorer or tab
+nodes. The guide defers KaTeX and Mermaid until the examples enter the preview. Browser tests
+observed no library requests on the cold first fold and successful rendering after scrolling.
+Diagram and local-image caches retain up to 32 entries each, with separate aggregate string budgets.
+Print requests rich rendering with a three-second bound and keeps the source fallback.
+
+The synthetic Edge probe on Windows with an AMD Ryzen 7 7840HS used a flat tree with 7,992-character
+documents. Timings below are single lab samples. Fetch counts denote records returned by full
+`documents.getAll()` calls. At 2,000 documents the baseline's background poll overlapped the explicit
+probe, so its fetch count and elapsed time are not directly comparable.
+
+| Documents | Five idle checks before → after | Twelve input events before → after | Save before → after |
+|---|---|---|---|
+| 20 | 100 → 0 records | 72.8 → 41.7 ms | 5.1 → 2.9 ms |
+| 402 | 2,010 → 0 records | 200.1 → 46.4 ms | 109.8 → 9.2 ms |
+| 2,000 | 4,000 → 0 observed records | 872.4 → 45.1 ms | 636.9 → 9.0 ms |
+
+The 2,000-document probe also timed synchronous switch and filter handlers at 124.4 ms and 21.5 ms on
+the candidate. Tree rendering and filter indexing remain follow-up work for larger profiles.
+No field Web Vitals or physical-device performance were measured.
+
+References checked November 30 for transaction lifetime, raster decoding, SVG image processing,
+hosting configuration and the tested Node patch. [IndexedDB](https://developer.mozilla.org/en-US/docs/Web/API/IDBTransaction)
+[ImageBitmap](https://developer.mozilla.org/en-US/docs/Web/API/Window/createImageBitmap)
+[SVG image processing](https://www.w3.org/TR/svg-integration/#referencing_modes)
+[Vercel headers](https://vercel.com/docs/project-configuration/vercel-json#headers)
+[Node 22.23.5](https://nodejs.org/en/blog/release/v22.23.5)
+
+Verification ran on Windows, TypeScript 7.0.2, Node 22.23.5 and npm 10.9.2. A fresh local clone of
+the baseline with the candidate patch passed `npm ci` and `npm run verify` with 113 Node tests,
+strict compilation, resolved content keys, and zero scanner findings or skipped paths. Moderate
+`npm audit` reported zero vulnerabilities. Two builds in the same clean-dependency checkout
+matched SHA-256 for all 65 built public files. The served-asset gate covered the shell's origin
+scripts, optional renderers, font delivery and vendor licenses.
+The complete Edge 158.0.4370.45 suite passed 41 tests. Chrome for Testing 159.0.8154.6 passed 14
+focused storage, privacy, image and performance regressions. An isolated combination with the
+compact layout passed 14 more Edge checks. The combination kept both sets of content keys and
+used the compact layout's shared layout handler with the reliability checkout's recovery flow.
+Firefox, WebKit, physical-device and screen-reader verification remain open.
+
+The same-origin v4 fixture retained IDs, revisions, CRLF text, open tabs, theme, split width and image
+bytes on upgrade. Reopening with the previous build retained the candidate edit and exported its
+image. A long document with code, tables, KaTeX and Mermaid produced eight headless Edge print pages.
+The rollback probe used synthetic storage and locally served artifacts. Production rollback access
+and deployed response headers remain unverified.
+
+V8's Node-side workspace subset reported 67.25% lines, 82.93% branches and 81.03% functions across
+the loaded modules. The measurement excludes browser execution and changed-code isolation.
+Browser workflow checks cover paths that this subset omits. Coverage remains below the inherited
+targets for measured scope.

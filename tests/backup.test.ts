@@ -77,3 +77,24 @@ test('backup reader bounds actual streamed bytes before retaining chunks and can
   assert.equal(cancelled, true);
   await assert.rejects(readBackup({size:B.MAX_BYTES + 1, stream:() => { throw Error('must not read'); }}), /backupLimit/);
 });
+test('backup validation names the file or field that is wrong', () => {
+  const folder = { id: 'f', parentId: null, name: 'Course', createdAt: 1, updatedAt: 1, sortOrder: 0 };
+  const doc = { id: 'd', folderId: 'f', name: 'README.md', titleMode: 'manual', content: '', revision: 'r',
+    createdAt: 1, updatedAt: 1, sortOrder: 0 };
+  const backup = (documents:unknown[], folders:unknown[] = [folder]) =>
+    ({ format: 'md-preview-pro', version: 1, metadata: { schemaVersion: 1 }, folders, documents });
+  const rejects = (value:unknown, code:string, detail:Record<string,string>) =>
+    assert.throws(() => B.validate(value), (error:Error & { code?:string; detail?:unknown }) => {
+      assert.equal(error.code, code); assert.deepEqual(error.detail, detail); return true;
+    });
+  rejects(backup([{ ...doc, name: 'README' }]), 'missingExtension', { name: 'README' });
+  rejects(backup([{ ...doc, name: 'a/b.md' }]), 'invalidName', { name: 'a/b.md' });
+  rejects(backup([doc, { ...doc, id: 'e', name: 'readme.md' }]), 'duplicateName', { name: 'readme.md' });
+  rejects(backup([{ ...doc, folderId: 'nowhere' }]), 'invalidParent', { name: 'README.md' });
+  rejects(backup([{ ...doc, sortOrder: -1 }]), 'invalidData', { name: 'README.md', field: 'sortOrder' });
+  rejects(backup([{ ...doc, content: 5 }]), 'invalidData', { name: 'README.md', field: 'content' });
+  rejects(backup([doc], [{ ...folder, parentId: 'f' }]), 'folderCycle', { name: 'Course' });
+  rejects({ ...backup([doc]), format: 'other' }, 'backupLimit', { field: 'format' });
+  rejects({ ...backup([doc]), version: 2 }, 'backupLimit', { field: 'version' });
+  rejects({ ...backup([doc]), documents: {} }, 'backupLimit', { field: 'documents' });
+});

@@ -10,10 +10,30 @@
   const text = (key:string, values:Record<string,string|number> = {}) => root.Content ? root.Content.t(key, values) :
     (copy || {})[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ''));
   class WorkspaceError extends Error {
-    code:string;
-    constructor(code:string) { super(code); this.name = 'WorkspaceError'; this.code = code; }
+    code:string; detail?:ErrorDetail;
+    constructor(code:string, detail?:ErrorDetail) {
+      super(code); this.name = 'WorkspaceError'; this.code = code; if (detail) this.detail = detail;
+    }
   }
-  const fail = (code:string):never => { throw new WorkspaceError(code); };
+  const fail = (code:string, detail?:ErrorDetail):never => { throw new WorkspaceError(code, detail); };
+  /** A short, printable label for the record an error is about; data from a backup is untrusted. */
+  function label(record:unknown):string {
+    const r = record && typeof record === 'object' ? record as Record<string,unknown> : {};
+    const value = typeof r.name === 'string' ? r.name : typeof r.id === 'string' ? r.id : '?';
+    return value.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 80);
+  }
+  const failOn = (code:string, record:unknown, field?:string):never =>
+    fail(code, field ? { name: label(record), field } : { name: label(record) });
+  function checkName(record:WorkspaceFolder|WorkspaceDocument, file:boolean) {
+    if (typeof record.name !== 'string') return failOn('invalidData', record, 'name');
+    let valid = false;
+    try { valid = normalizeName(record.name, file) === record.name; } catch { valid = false; }
+    if (valid) return;
+    let fixable = false;
+    if (file && !/\.md$/i.test(record.name))
+      try { fixable = normalizeName(record.name + '.md', true) === record.name + '.md'; } catch { fixable = false; }
+    failOn(fixable ? 'missingExtension' : 'invalidName', record);
+  }
   function normalizeName(value:string, file = false):string {
     if (typeof value !== 'string') return fail('invalidName');
     let name = value.normalize('NFC').trim().replace(/[. ]+$/g, '');
@@ -48,9 +68,9 @@
       return fail('itemLimit');
     const all = [...folders, ...documents];
     for (const folder of folders) if (!folder || typeof folder !== 'object' ||
-        !Object.hasOwn(folder, 'parentId') || Object.hasOwn(folder, 'folderId')) return fail('invalidData');
+        !Object.hasOwn(folder, 'parentId') || Object.hasOwn(folder, 'folderId')) return failOn('invalidData', folder, 'parentId');
     for (const document of documents) if (!document || typeof document !== 'object' ||
-        !Object.hasOwn(document, 'folderId') || Object.hasOwn(document, 'parentId')) return fail('invalidData');
+        !Object.hasOwn(document, 'folderId') || Object.hasOwn(document, 'parentId')) return failOn('invalidData', document, 'folderId');
     if (meta !== undefined && (all.length || meta.length)) {
       const marker = meta.find(m => m.key === 'initialized')?.value;
       const generation = meta.find(m => m.key === 'generation')?.value;
@@ -61,10 +81,10 @@
     const ids = new Set();
     for (const r of all) {
       if (!r || typeof r.id !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(r.id) || ids.has(r.id))
-        return fail('invalidData');
+        return failOn('invalidData', r, 'id');
       ids.add(r.id);
-      if (![r.createdAt, r.updatedAt, r.sortOrder].every(n => Number.isSafeInteger(n) && n >= 0))
-        return fail('invalidData');
+      for (const field of ['createdAt', 'updatedAt', 'sortOrder'] as const)
+        if (!Number.isSafeInteger(r[field]) || r[field] < 0) return failOn('invalidData', r, field);
     }
     const byId = new Map(folders.map(f => [f.id, f]));
     const names = new Set();
@@ -72,19 +92,21 @@
       const file = 'folderId' in r;
       const parent = 'folderId' in r ? r.folderId : r.parentId;
       if ((file && (!parent || !byId.has(parent))) || (!file && parent !== null && !byId.has(parent)))
-        return fail('invalidParent');
-      if (normalizeName(r.name, file) !== r.name) return fail('invalidName');
+        return failOn('invalidParent', r);
+      checkName(r, file);
       const key = JSON.stringify([file, parent, r.name.toLowerCase()]);
-      if (names.has(key)) return fail('duplicateName');
+      if (names.has(key)) return failOn('duplicateName', r);
       names.add(key);
-      if (file && (typeof r.content !== 'string' || !['auto', 'manual'].includes(r.titleMode) ||
-          typeof r.revision !== 'string' || !r.revision || r.revision.length > 80)) return fail('invalidData');
+      if (!file) continue;
+      if (typeof r.content !== 'string') return failOn('invalidData', r, 'content');
+      if (!['auto', 'manual'].includes(r.titleMode)) return failOn('invalidData', r, 'titleMode');
+      if (typeof r.revision !== 'string' || !r.revision || r.revision.length > 80) return failOn('invalidData', r, 'revision');
     }
     for (const folder of folders) {
       const seen = new Set([folder.id]);
       let parent = folder.parentId;
       while (parent !== null) {
-        if (seen.has(parent) || seen.size >= MAX_DEPTH) return fail('folderCycle');
+        if (seen.has(parent) || seen.size >= MAX_DEPTH) return failOn('folderCycle', folder);
         seen.add(parent); parent = byId.get(parent)?.parentId ?? null;
       }
     }

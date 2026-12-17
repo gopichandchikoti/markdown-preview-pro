@@ -68,6 +68,41 @@
     if (destination) w.expand(destination, true);
     await w.refresh(); root.EditorBridge?.restore(w); w.persist(); w.broadcast?.();
   }
+  const parentOf = (record:WorkspaceFolder|WorkspaceDocument) => 'folderId' in record ? record.folderId : record.parentId;
+  /** Same-kind siblings in the order the Explorer shows them. */
+  const shownSiblings = (w:WorkspaceInstance, kind:EntityKind, parent:string|null) =>
+    root.WorkspaceOrder.children(w.snapshot, parent, w.sortMode(parent)).filter(r => ('folderId' in r) === (kind === 'documents'));
+  /** Drag or keyboard reorder. Writes the order on screen with the item in its new place, so a folder shown by
+      name or date switches to custom order and nothing jumps. Moving to another folder uses the same flush and
+      revision check as Move. */
+  async function placeItem(w:WorkspaceInstance, id:string, targetId:string, after:boolean) {
+    const kind = w.kindOf(id);
+    const target = w.snapshot[kind].find(r => r.id === targetId); const current = w.snapshot[kind].find(r => r.id === id);
+    if (!target || !current || id === targetId) return;
+    const parent = parentOf(target); const moving = parentOf(current) !== parent;
+    if (moving && kind === 'documents' && root.EditorBridge && !await root.EditorBridge.flush(w, id)) return;
+    const fresh = w.snapshot[kind].find(r => r.id === id); if (!fresh) return;
+    const ids = shownSiblings(w, kind, parent).map(r => r.id).filter(other => other !== id);
+    const at = ids.indexOf(targetId); if (at < 0) return;
+    ids.splice(at + (after ? 1 : 0), 0, id);
+    const moved = await w.repository.reorder(kind, parent, ids,
+      moving ? { id, revision: 'revision' in fresh ? fresh.revision : undefined } : undefined);
+    const session = w.sessions.get(id); if (session && moved && 'folderId' in moved) session.document = moved;
+    const folder = w.snapshot.folders.find(f => f.id === parent);
+    const switched = Boolean(folder && w.sortMode(folder.id) !== 'custom');
+    if (folder && switched) w.setSort(folder.id, 'custom');
+    await w.refresh(); root.EditorBridge?.restore(w); w.persist(); w.broadcast?.();
+    w.notice(t('workspace.moved', { name: fresh.name, position: ids.indexOf(id) + 1, count: ids.length }) +
+      (folder && switched ? ' ' + t('workspace.sort.switched', { folder: folder.name }) : ''));
+  }
+  /** Alt+Up and Alt+Down move the focused item one place among its siblings. */
+  async function nudge(w:WorkspaceInstance, id:string, offset:number) {
+    const kind = w.kindOf(id); const current = w.snapshot[kind].find(r => r.id === id); if (!current) return;
+    const shown = shownSiblings(w, kind, parentOf(current));
+    const index = shown.findIndex(r => r.id === id); const target = shown[index + offset];
+    if (!target) { w.notice(t('workspace.movedEdge', { name: current.name, position: index + 1, count: shown.length })); return; }
+    await placeItem(w, id, target.id, offset > 0);
+  }
   function path(w:WorkspaceInstance, id:string|null) {
     const names = [];
     while (id) { const f = w.snapshot.folders.find(f => f.id === id); if (!f) break;
@@ -96,9 +131,15 @@
       if (w.selectMode) { w.setSelectMode(false); byId('selectToggle').focus(); return; }
       w.sidebar(false); byId('explorerToggle').focus();
     });
+    // Key repeats queue up, so each Alt+Arrow press starts from the order the previous one wrote.
+    let nudging:Promise<unknown> = Promise.resolve();
     root.WorkspaceExplorer.keyboard(byId('explorerTree'), id => w.expand(id, true), id => w.expand(id, false), id => {
       const kind = w.snapshot.folders.some(f => f.id === id) ? 'folders' : 'documents'; w.select({ kind, id });
-    });
+    }, (id, offset) => { nudging = nudging.then(() => w.run(() => nudge(w, id, offset))); });
+    UI.select('explorerSort').onchange = () => {
+      const folder = w.state.selectedFolder; const mode = UI.select('explorerSort').value;
+      if (folder && root.WorkspaceOrder.isSortMode(mode)) w.setSort(folder, mode);
+    };
     byId('previousTab').onclick = () => cycle(w, -1); byId('nextTab').onclick = () => cycle(w, 1);
   }
   function cycle(w:WorkspaceInstance, direction:number) {
@@ -106,5 +147,5 @@
     w.activate(w.state.tabs[(w.state.tabs.indexOf(w.state.active || '') + direction + w.state.tabs.length) %
       w.state.tabs.length], true); return true;
   }
-  root.WorkspaceActions = { bind, cycle, path, moveItem };
+  root.WorkspaceActions = { bind, cycle, path, moveItem, placeItem, nudge };
 })(globalThis);

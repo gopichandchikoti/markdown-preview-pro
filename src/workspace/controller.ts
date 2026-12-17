@@ -12,8 +12,7 @@
 
     constructor(repository:RepositoryAdapter, snapshot:WorkspaceSnapshot) {
       this.repository = repository; this.snapshot = snapshot;
-      try { this.images = new root.WorkspaceImages.ImageStore(repository.db);
-        void this.images.prune(root.WorkspaceImages.referencedIds(snapshot.documents)); }
+      try { this.images = new root.WorkspaceImages.ImageStore(repository.db); }
       catch { this.images = null; }
       this.state = root.WorkspaceState.reconcile(root.WorkspaceState.read(), snapshot);
       this.selected = { kind: 'folders', id: this.state.selectedFolder };
@@ -35,7 +34,11 @@
       const key = 'error.' + (error instanceof Error && 'code' in error ? error.code : '');
       const known = Object.hasOwn(root.ContentModel.locales.en, key);
       if (!known) console.error('Workspace operation failed', error);
-      this.notice(t(known ? key : 'common.error'));
+      // Validation errors name the file or field, so a person can fix a backup instead of guessing.
+      const detail = error instanceof Error && 'detail' in error && error.detail && typeof error.detail === 'object' ?
+        Object.fromEntries(Object.entries(error.detail).filter((e):e is [string, string] => typeof e[1] === 'string')) : null;
+      if (known && detail && Object.hasOwn(root.ContentModel.locales.en, key + '.detail')) this.notice(t(key + '.detail', detail));
+      else this.notice(t(known ? key : 'common.error'));
     }
     async run(action:()=>Promise<unknown>|unknown) {
       this.activity++;
@@ -110,6 +113,12 @@
       if (force === true || (force !== false && !expanded.has(id))) expanded.add(id); else expanded.delete(id);
       this.state.expanded = [...expanded]; this.render(); this.persist();
     }
+    sortMode(folderId:string|null):WorkspaceSortMode { return (folderId && this.state.sort[folderId]) || 'custom'; }
+    setSort(folderId:string, mode:WorkspaceSortMode) {
+      this.state.sort = Object.fromEntries([...Object.entries(this.state.sort).filter(([id]) => id !== folderId),
+        ...(mode === 'custom' ? [] : [[folderId, mode] as const])]);
+      this.render(); this.persist();
+    }
     reorderTab(id:string, target:string, after:boolean) {
       const rest = this.state.tabs.filter(tab => tab !== id); const at = rest.indexOf(target);
       if (at < 0 || !this.state.tabs.includes(id)) return;
@@ -132,6 +141,23 @@
       this.state.sidebar = visible; this.render(); this.persist();
       if (visible) byId('explorerFilter').focus();
     }
+    updateSaveStatus(id?:string) {
+      const status = this.statuses.get(this.state.active || '') || 'saved';
+      const label = t(this.pendingDocument ? this.pendingLabel : 'common.' + status);
+      const indicator = byId('saveStatus');
+      if (indicator.textContent !== label) indicator.textContent = label;
+      const canRetry = [...this.statuses.values()].includes('failed');
+      UI.button('retryStorage').hidden = !canRetry;
+      if (indicator.parentElement) indicator.parentElement.classList.toggle('has-recovery', canRetry || status === 'conflict');
+      if (id) {
+        const tab = document.getElementById('tab-' + id);
+        const name = tab?.title;
+        const tabStatus = this.statuses.get(id);
+        const text = name && tabStatus && tabStatus !== 'saved' ? name + t('glyph.status') + t('common.' + tabStatus) : name;
+        if (tab && text && tab.textContent !== text) tab.textContent = text;
+      }
+      root.EditorBridge?.status(this);
+    }
     render() {
       root.WorkspaceTabs.renderTabs({ container: byId('documentTabs'), documents: this.snapshot.documents, state: this.state,
         statuses: this.statuses, activate: (id, focus) => this.activate(id, focus), close: id => this.run(() => this.close(id)),
@@ -139,6 +165,7 @@
       root.WorkspaceExplorer.renderExplorer({ container: byId('explorerTree'), snapshot: this.snapshot,
         state: this.state, selected: this.selected, query: this.query,
         mode: this.selectMode, checked: this.multi, check: (id, range) => this.check(id, range), move: (id, destination) => this.run(() => root.WorkspaceActions.moveItem(this, id, destination)),
+        order: id => this.sortMode(id), place: (id, target, after) => this.run(() => root.WorkspaceActions.placeItem(this, id, target, after)),
         select: selected => this.select(selected), open: id => this.activate(id), expand: id => this.expand(id) });
       byId('workspaceShell').classList.toggle('sidebar-hidden', !this.state.sidebar);
       byId('explorerToggle').setAttribute('aria-expanded', String(this.state.sidebar));
@@ -150,6 +177,10 @@
         UI.button('action-' + name).disabled = !this.selected?.id;
       byId('action-duplicate').textContent = t(this.selected.kind === 'folders' ?
         'workspace.duplicateFolder' : 'workspace.duplicate');
+      const sort = UI.select('explorerSort'); const folder = this.snapshot.folders.find(f => f.id === this.state.selectedFolder);
+      const sortLabel = t('workspace.sort.label', { folder: folder?.name ?? t('workspace.root') });
+      sort.disabled = !folder; sort.value = this.sortMode(folder?.id ?? null);
+      sort.setAttribute('aria-label', sortLabel); sort.title = sortLabel;
       byId('selectionName').textContent = this.snapshot[this.selected?.kind || 'folders']
         .find(r => r.id === this.selected?.id)?.name || t('workspace.select');
       const ids = this.visibleIds(), picked = ids.filter(id => this.multi.has(id)).length, master = UI.input('selectAll');
@@ -160,9 +191,7 @@
       byId('selectionCount').textContent = t('workspace.selectedCount', { count: this.multi.size });
       UI.button('deleteSelected').disabled = !this.multi.size;
       UI.button('markdownOpen').disabled = this.pendingDocument;
-      byId('saveStatus').textContent = t(this.pendingDocument ? this.pendingLabel :
-        'common.' + (this.statuses.get(this.state.active || '') || 'saved'));
-      root.EditorBridge?.status(this);
+      this.updateSaveStatus();
     }
   }
   /** The welcome guide shows a sample image; store it once, under a fixed id, whenever a guide copy exists. */
@@ -174,7 +203,7 @@
       if (!(await store.get(id))) await store.put(t('guide.demoImage'), id);
     } catch { /* The sample image is optional; the guide still renders without it. */ }
   }
-  async function start() {
+  async function start(beforeRestore?:()=>void) {
     byId('saveStatus').textContent = t('common.loading');
     let database;
     try {
@@ -183,6 +212,7 @@
       const snapshot = await repository.initialize(() => localStorage.getItem('md-preview-pro-content'),
         { folder: t('workspace.defaultFolder'), file: t('workspace.defaultFile'), welcome: t('guide.welcome') });
       await seedGuideImage(repository, snapshot);
+      beforeRestore?.();
       root.Workspace = new Controller(repository, snapshot); root.WorkspaceActions.bind(root.Workspace);
       root.EditorBridge?.start(root.Workspace); root.Workspace.render(); root.WorkspaceSync?.start(root.Workspace);
       matchMedia('(max-width: 768px)').addEventListener('change', () => {

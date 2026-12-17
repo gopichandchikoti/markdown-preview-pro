@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
   interface ReadOptions { maxBytes:number; overflowCode:string }
-  async function read(file:Pick<Blob,'size'|'stream'>, options:ReadOptions):Promise<Uint8Array> {
+  async function read(file:Pick<Blob,'size'|'stream'>, options:ReadOptions):Promise<Uint8Array<ArrayBuffer>> {
     const { maxBytes, overflowCode } = options;
     const overflow = ():never => { throw Object.assign(new Error(overflowCode), { code:overflowCode }); };
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 0 || file.size > maxBytes) return overflow();

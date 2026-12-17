@@ -39,24 +39,28 @@ function parseMD(src:string):string {
 
   /* Footnote definitions are collected first so references can be numbered in order of use. */
   const footnotes = new Map<string,string>(); const footnoteOrder:string[] = [];
+  let fenced = false;
   src = src.split('\n').filter(row => {
+    if (row.startsWith('```')) { fenced = !fenced; return true; }
+    if (fenced) return true;
     const m = row.match(/^\[\^([\w-]+)\]:\s+(.*)/); if (!m) return true; footnotes.set(m[1], m[2]); return false;
   }).join('\n');
 
   function inline(line:string) {
-    const maths:string[] = [];
-    line = line.split(/(`[^`]*`)/).map((part, k) => k % 2 ? part : part.replace(/(?<![\\$])\$(?!\s|\$)([^$\n]*?[^\s\\$])\$(?!\d)/g, (_all, tex) => {
-      maths.push('<span class="math-inline">' + tex + '</span>'); return '\u0000' + (maths.length - 1) + '\u0000';
-    })).join('');
-    line = line.split(/(`[^`]*`)/).map((part, k) => k % 2 ? part : part.replace(/:([a-z0-9_]+):/g, (all, name) => EMOJI[name] || all)
+    const literals:string[] = [];
+    const protect = (html:string) => '\u0000' + (literals.push(html) - 1) + '\u0000';
+    line = line.replace(/`([^`]+)`/g, (_all, code) => protect('<code>' + code + '</code>'));
+    line = line.replace(/(?<![\\$])\$(?!\s|\$)([^$\n\u0000]*?[^\s\\$\u0000])\$(?!\d)/g,
+      (_all, tex) => protect('<span class="math-inline">' + tex + '</span>'));
+    line = line.replace(/:([a-z0-9_]+):/g, (all, name) => EMOJI[name] || all)
       .replace(/\[\^([\w-]+)\]/g, (all, id) => {
         if (!footnotes.has(id)) return all;
         if (!footnoteOrder.includes(id)) footnoteOrder.push(id);
         const n = footnoteOrder.indexOf(id) + 1;
         return '<sup class="fn-sup"><a class="fn-ref fn-ref-' + n + '" href="#">' + n + '</a></sup>';
-      })).join('');
-    line = line.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '<img src="$2" alt="$1">');
-    line = line.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+      });
+    line = line.replace(/(?<!\\)!\[([^\]]*)\]\(([^)]+)\)/g, '<img src="$2" alt="$1">');
+    line = line.replace(/(?<![!\\])\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
     line = line.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
     line = line.replace(/___(.+?)___/g, '<strong><em>$1</em></strong>');
     line = line.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
@@ -64,9 +68,8 @@ function parseMD(src:string):string {
     line = line.replace(/(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, '<em>$1</em>');
     line = line.replace(/(?<!_)_(?!_)(.+?)(?<!_)_(?!_)/g, '<em>$1</em>');
     line = line.replace(/~~(.+?)~~/g, '<del>$1</del>');
-    line = line.replace(/`([^`]+)`/g, '<code>$1</code>');
     line = line.replace(/(?<!"|\()(?<!\])(https?:\/\/[^\s<)]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
-    return line.replace(/\u0000(\d+)\u0000/g, (_all, n) => maths[Number(n)] || '');
+    return line.replace(/\u0000(\d+)\u0000/g, (_all, n) => literals[Number(n)] || '');
   }
 
   const lines = src.split('\n');

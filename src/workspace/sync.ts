@@ -13,6 +13,7 @@
       if ([...w.sessions.values()].some(s => s.saving)) return;
       refreshing = true; const activity = w.activity;
       try {
+        if (await w.repository.readGeneration() === w.generation() || activity !== w.activity) return;
         const snapshot = await w.repository.snapshot();
         if (activity !== w.activity || [...w.sessions.values()].some(s => s.saving)) return;
         if (root.WorkspaceModel.generation(snapshot) === w.generation()) return;

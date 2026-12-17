@@ -41,14 +41,29 @@ function loadMermaid():Promise<MermaidLike> {
 }
 const diagramCache = new Map<string, string>();
 let diagramCounter = 0;
+let diagramQueue:Promise<void> = Promise.resolve();
 const localImageCache = new Map<string, string>();
+let richObserver:IntersectionObserver|null = null;
 
-function enhanceMath(root:HTMLElement) {
-  const nodes = [...root.querySelectorAll<HTMLElement>('.math-inline, .math-block')];
+function cacheValue(cache:Map<string,string>, key:string, value:string, maxUnits:number) {
+  if (key.length + value.length > maxUnits) return;
+  cache.delete(key);
+  cache.set(key, value);
+  let units = 0;
+  for (const [k,v] of cache) units += k.length + v.length;
+  for (const [k,v] of cache) {
+    if (units <= maxUnits && cache.size <= 32) break;
+    units -= k.length + v.length;
+    cache.delete(k);
+  }
+}
+
+async function enhanceMath(nodes:HTMLElement[]) {
   if (!nodes.length) return;
-  loadKatex().then(katex => {
+  await loadKatex().then(katex => {
     for (const node of nodes) {
       if (!node.isConnected || node.dataset.rendered) continue;
+      node.dataset.rendered = 'true';
       const tex = node.textContent || '';
       try { katex.render(tex, node, { displayMode: node.classList.contains('math-block'), throwOnError: false, trust: false, strict: 'ignore', maxSize: 20, maxExpand: 500 }); }
       catch { node.classList.add('math-error'); }
@@ -57,32 +72,49 @@ function enhanceMath(root:HTMLElement) {
 }
 
 function diagramKey(source:string) { return (document.documentElement.getAttribute('data-theme') || 'light') + '\u0000' + source; }
-function enhanceDiagrams(root:HTMLElement) {
-  const nodes = [...root.querySelectorAll<HTMLElement>('.mermaid-block')];
+function renderDiagramImage(node:HTMLElement, svg:string) {
+  // SVG in an image context has no active markup or external subresource loads.
+  const image = document.createElement('img');
+  image.alt = Content.t('enhance.diagram');
+  image.src = 'data:image/svg+xml,' + encodeURIComponent(svg);
+  node.replaceChildren(image);
+  node.classList.add('diagram-ready');
+}
+async function enhanceDiagrams(nodes:HTMLElement[]) {
   if (!nodes.length) return;
   const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'default';
   for (const node of nodes) {
     const source = node.textContent || '';
     const cached = diagramCache.get(diagramKey(source));
-    if (cached !== undefined) { node.innerHTML = cached; node.classList.add('diagram-ready'); continue; }
+    if (cached !== undefined) renderDiagramImage(node, cached);
   }
-  const pending = nodes.filter(node => !node.classList.contains('diagram-ready'));
+  const pending = nodes.filter(node => !node.classList.contains('diagram-ready') && !node.dataset.diagramPending);
   if (!pending.length) return;
-  loadMermaid().then(async mermaid => {
-    if (mermaidTheme !== theme) { mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme, deterministicIds: false }); mermaidTheme = theme; }
+  for (const node of pending) node.dataset.diagramPending = 'true';
+  function reportError(node:HTMLElement) {
+    if (!node.isConnected) return;
+    node.classList.add('diagram-error'); node.setAttribute('role', 'note');
+    node.dataset.error = Content.t('enhance.diagramError');
+  }
+  diagramQueue = diagramQueue.then(async () => {
+    if (!pending.some(node => node.isConnected)) return;
+    const mermaid = await loadMermaid();
+    if (mermaidTheme !== theme) {
+      mermaid.initialize({ startOnLoad:false, securityLevel:'strict', theme, deterministicIds:false, htmlLabels:false });
+      mermaidTheme = theme;
+    }
     for (const node of pending) {
       if (!node.isConnected) continue;
       const source = node.textContent || '';
+      const key = (theme === 'dark' ? 'dark' : 'light') + '\u0000' + source;
       try {
-        await mermaid.parse(source);
         const { svg } = await mermaid.render('diagram-' + (++diagramCounter), source);
-        diagramCache.set(diagramKey(source), svg);
-        if (node.isConnected) { node.innerHTML = svg; node.classList.add('diagram-ready'); }
-      } catch {
-        if (node.isConnected) { node.classList.add('diagram-error'); node.setAttribute('role', 'note'); node.dataset.error = Content.t('enhance.diagramError'); }
-      }
+        cacheValue(diagramCache, key, svg, 1_000_000);
+        if (node.isConnected && key === diagramKey(source)) renderDiagramImage(node, svg);
+      } catch { reportError(node); }
     }
-  }).catch(() => pending.forEach(node => { node.classList.add('diagram-error'); node.dataset.error = Content.t('enhance.diagramError'); }));
+  }).catch(() => pending.forEach(reportError));
+  await diagramQueue;
 }
 
 function enhanceLocalImages(root:HTMLElement) {
@@ -95,9 +127,30 @@ function enhanceLocalImages(root:HTMLElement) {
     if (!store) { image.classList.add('image-missing'); continue; }
     store.get(id).then(data => {
       if (!data) { if (image.isConnected) { image.classList.add('image-missing'); image.title = Content.t('enhance.imageMissing'); } return; }
-      localImageCache.set(id, data); if (image.isConnected) image.src = data;
+      cacheValue(localImageCache, id, data, 6_000_000); if (image.isConnected) image.src = data;
     }).catch(() => image.classList.add('image-missing'));
   }
 }
 
-function enhancePreview(root:HTMLElement) { enhanceMath(root); enhanceDiagrams(root); enhanceLocalImages(root); }
+function renderRichNodes(nodes:HTMLElement[]) {
+  return Promise.all([
+    enhanceMath(nodes.filter(node => !node.classList.contains('mermaid-block'))),
+    enhanceDiagrams(nodes.filter(node => node.classList.contains('mermaid-block')))
+  ]);
+}
+const RICH_SELECTOR = '.math-inline, .math-block, .mermaid-block';
+function enhancePreview(root:HTMLElement) {
+  richObserver?.disconnect();
+  const nodes = [...root.querySelectorAll<HTMLElement>(RICH_SELECTOR)];
+  if (typeof IntersectionObserver === 'undefined') void renderRichNodes(nodes);
+  else if (nodes.length) {
+    richObserver = new IntersectionObserver((entries, observer) => {
+      const visible = entries.filter(entry => entry.isIntersecting).map(entry => entry.target)
+        .filter((node):node is HTMLElement => node instanceof HTMLElement && node.isConnected);
+      visible.forEach(node => observer.unobserve(node));
+      void renderRichNodes(visible);
+    });
+    nodes.forEach(node => richObserver?.observe(node));
+  }
+  enhanceLocalImages(root);
+}

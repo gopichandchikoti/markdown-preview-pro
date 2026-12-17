@@ -121,12 +121,12 @@ test('images: the toolbar image button opens the picker; unsupported types are r
   assert.equal(app.$('editor').value, before); assert.ok(app.toast().length > 0); app.close();
 });
 
-test('images: unreferenced images are removed on next start, referenced ones are kept', async () => {
+test('images: startup preserves attachments that another window may still reference', async () => {
   const first = await fresh(); const keep = await first.w.images.put('data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
   const drop = await first.w.images.put('data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
   first.type('![k](#img-' + keep + ')'); await first.settle(800); const factory = first.factory; first.close();
   const second = await bootApp({ factory }); await second.ready(); await second.settle(300);
-  assert.ok(await second.w.images.get(keep)); assert.equal(await second.w.images.get(drop), null); second.close();
+  assert.ok(await second.w.images.get(keep)); assert.ok(await second.w.images.get(drop)); second.close();
 });
 
 test('Export workspace downloads a backup with every file and the images they use', async () => {
@@ -194,7 +194,14 @@ test('a missing or broken enhancement script (old server, 404) can never take th
 });
 
 test('the sample guide image id is seeded again for every new file', async () => {
-  const app = await fresh(); await app.w.images.prune(new Set()); assert.equal(await app.w.images.get('welcome-demo-01'), null);
+  const app = await fresh();
+  await new Promise<void>((resolve, reject) => {
+    const tx:IDBTransaction = app.w.repository.db.transaction('images', 'readwrite');
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+    tx.objectStore('images').delete('welcome-demo-01');
+  });
+  assert.equal(await app.w.images.get('welcome-demo-01'), null);
   await app.newFile(); assert.ok(await app.w.images.get('welcome-demo-01')); app.close();
 });
 

@@ -2,6 +2,10 @@
   'use strict';
   const t:ContentAdapter['t'] = (...args) => root.Content.t(...args);
   const byId = UI.html;
+  let reopening = false;
+  let fallbackEdited = false;
+  let recoveryDraft:string|null = null;
+  let version = 0;
   function session(w:WorkspaceInstance, id = w.state.active):DocumentSession|null {
     const document = w.snapshot.documents.find(d => d.id === id);
     if (!document || !id) return null;
@@ -16,6 +20,7 @@
       top: editor.scrollTop, left: editor.scrollLeft, previewTop: preview.scrollTop });
   }
   function restore(w:WorkspaceInstance) {
+    version++;
     clearTimeout(debounceTimer);
     const s = session(w);
     editor.disabled = !s;
@@ -30,12 +35,18 @@
     updateCursorPos(); root.WorkspaceTitle?.update(w);
   }
   function changed(w:WorkspaceInstance|undefined) {
-    if (!w) { byId('saveStatus').textContent = t('common.failed'); return; }
+    version++;
+    if (!w) {
+      fallbackEdited = true;
+      if (!reopening) byId('saveStatus').textContent = t('common.failed');
+      return;
+    }
     const s = session(w); if (!s) return;
     s.content = editor.value; s.dirty = s.content !== s.document.content;
     clearTimeout(s.timer); capture(w);
     const conflict = w.statuses.get(s.document.id) === 'conflict';
-    w.statuses.set(s.document.id, conflict ? 'conflict' : s.dirty ? 'dirty' : 'saved'); w.render();
+    w.statuses.set(s.document.id, conflict ? 'conflict' : s.saving ? 'saving' : s.dirty ? 'dirty' : 'saved');
+    w.updateSaveStatus(s.document.id);
     if (s.dirty && !conflict) s.timer = setTimeout(() => flush(w, s.document.id), 300);
     root.WorkspaceTitle?.schedule(w);
   }
@@ -46,7 +57,7 @@
     if (s.saving) { if (!await s.saving) return false; return s.dirty ? flush(w, id) : true; }
     if (!s.dirty) return true;
     if (w.statuses.get(id) === 'conflict') return false;
-    w.statuses.set(id, 'saving'); w.render();
+    w.statuses.set(id, 'saving'); w.updateSaveStatus(id);
     w.activity++;
     const content = s.content;
     s.saving = (async ():Promise<boolean> => {
@@ -60,7 +71,7 @@
         return true;
       } catch (error) {
         w.statuses.set(id, error instanceof Error && 'code' in error && error.code === 'conflict' ? 'conflict' : 'failed'); w.error(error); return false;
-      } finally { s.saving = null; w.activity++; w.render(); }
+      } finally { s.saving = null; w.activity++; w.updateSaveStatus(id); }
     })();
     const saved = await s.saving;
     if (saved && s.dirty) return flush(w, id);
@@ -104,6 +115,23 @@
     UI.html('workspaceMain').dataset.layout = w.state.layout;
     if (w.state.layout !== 'split') splitter.tabIndex = -1; else splitter.tabIndex = 0;
   }
+  async function saveRecovery(w:WorkspaceInstance) {
+    const draft = recoveryDraft;
+    const retry = UI.button('retryRecoveryDraft');
+    if (draft === null || retry.disabled) return;
+    retry.disabled = true;
+    byId('recoveryDraftStatus').textContent = t('recovery.pending');
+    try {
+      const [saved] = await w.repository.importDocuments(null, [{ name: t('recovery.filename'), content: draft }]);
+      recoveryDraft = null;
+      byId('recoveryDraft').hidden = true;
+      w.broadcast?.();
+      await w.run(() => w.refresh());
+      w.notice(t('recovery.saved', { name: saved.name }));
+    } catch {
+      byId('recoveryDraftStatus').textContent = t('recovery.failed');
+    } finally { retry.disabled = false; }
+  }
   function unavailable() {
     editor.disabled = false;
     if (!root.Recovery) {
@@ -113,21 +141,34 @@
       editor.value = legacy ?? t('guide.welcome'); // Nothing stored to protect: show the guide instead of a blank page.
       root.Recovery = { original: editor.value, legacy };
       window.addEventListener('beforeunload', event => {
-        if (!root.Workspace && editor.value !== root.Recovery?.original) {
+        if (recoveryDraft !== null || (!root.Workspace && fallbackEdited && editor.value !== root.Recovery?.original)) {
           event.preventDefault(); event.returnValue = '';
         }
       });
     }
     render();
-    byId('retryStorage').onclick = async () => {
-      const draft = editor.value;
-      const w = await root.WorkspaceController.start();
-      if (!w) { editor.value = draft; render(); return; }
-      if (draft !== w.active()?.content) {
-        const s = session(w); if (s) { s.content = draft; s.dirty = true; restore(w); changed(w); }
-      }
-      root.Recovery = null;
+    const retry = UI.button('retryStorage');
+    retry.onclick = async () => {
+      if (reopening) return;
+      reopening = retry.disabled = true;
+      try {
+        const w = await root.WorkspaceController.start(() => {
+          if (fallbackEdited && editor.value !== root.Recovery?.original) recoveryDraft = editor.value;
+        });
+        if (!w) return;
+        root.Recovery = null;
+        root.RawRecovery = null;
+        byId('workspaceNotice').textContent = '';
+        if (recoveryDraft === null) return;
+        byId('recoveryDraft').hidden = false;
+        UI.button('retryRecoveryDraft').onclick = () => void saveRecovery(w);
+        UI.button('downloadRecoveryDraft').onclick = () => {
+          if (recoveryDraft !== null) root.WorkspaceBackup.download(recoveryDraft, t('recovery.filename'), 'text/markdown');
+        };
+        await saveRecovery(w);
+      } finally { reopening = retry.disabled = false; }
     };
   }
-  root.EditorBridge = { start, session, capture, restore, changed, flush, flushAll, status, unavailable };
+  root.EditorBridge = { start, session, capture, restore, changed, flush, flushAll, status, unavailable,
+    editorVersion: () => version };
 })(globalThis);

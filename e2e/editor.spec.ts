@@ -1,5 +1,29 @@
 export {};
 import { test, expect } from '@playwright/test';
+
+test('a cold guide defers rich libraries until the examples enter the preview', async ({ page }) => {
+  const loaded = new Set<string>();
+  const errors:string[] = [];
+  page.on('request', request => {
+    const match = new URL(request.url()).pathname.match(/\/vendor\/(katex|mermaid)\/\1\.min\.js$/);
+    if (match) loaded.add(match[1]);
+  });
+  page.on('pageerror', error => errors.push(error.message));
+  await page.setViewportSize({ width:1366, height:900 });
+  await page.goto('/');
+  await page.waitForFunction(() => Boolean(globalThis.Workspace));
+  await expect(page.locator('#editor')).toBeEnabled();
+  const diagram = page.locator('#preview .mermaid-block');
+  const math = page.locator('#preview .math-block').first();
+  await expect(diagram).toBeAttached();
+  expect([...loaded]).toEqual([]);
+  await math.scrollIntoViewIfNeeded();
+  await expect(math.locator('.katex')).toBeVisible();
+  await diagram.scrollIntoViewIfNeeded();
+  await expect(diagram.getByRole('img', { name:'Mermaid diagram' })).toBeVisible();
+  expect([...loaded].sort()).toEqual(['katex', 'mermaid']);
+  expect(errors).toEqual([]);
+});
 test('existing formatting, search, outline, statistics, sanitized HTML, code copy and Markdown download stay scoped', async ({ page }) => {
   await page.goto('/'); await page.waitForFunction(() => Boolean(globalThis.Workspace));
   const editor = page.getByRole('textbox', { name: 'Markdown source', exact: true });

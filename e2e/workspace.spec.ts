@@ -79,6 +79,210 @@ test('phase 6: workspace export/replace round trip and malformed import leaves d
   await expect(page.locator('#workspaceNotice')).toContainText('Backup must be valid JSON');
   expect(await page.evaluate(() => JSON.stringify(Workspace.snapshot.documents))).toBe(before);
 });
+const whitePixel = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+const redPixel = 'data:image/gif;base64,R0lGODlhAQABAIAAAP8AAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+const sharedImage = 'shared-pixel';
+const imageNote = '![Pixel](#img-shared-pixel)\n\n`![literal](#img-shared-pixel)`\n\n```text\n![example](#img-shared-pixel)\n```';
+test('a pending image paste cannot insert into another tab', async ({ page }) => {
+  await ready(page);
+  await page.locator('#editor').fill('First note');
+  await expect(page.locator('#saveStatus')).toHaveText('Saved');
+  await page.locator('#tabNew').click();
+  await page.locator('#editor').fill('Second note');
+  await expect(page.locator('#saveStatus')).toHaveText('Saved');
+  const before = await page.evaluate(async () => ({
+    docs:(await Workspace.repository.snapshot()).documents, images:await Workspace.images!.all()
+  }));
+  await page.getByRole('tab').first().click();
+  await page.evaluate(data => {
+    const read = FileReader.prototype.readAsDataURL;
+    FileReader.prototype.readAsDataURL = function (blob:Blob) {
+      window.releaseDocumentCreation = () => read.call(this, blob);
+    };
+    const bytes = Uint8Array.from(atob(data.split(',')[1]), c => c.charCodeAt(0));
+    const clipboard = new DataTransfer();
+    clipboard.items.add(new File([bytes], 'pixel.gif', { type:'image/gif' }));
+    UI.area('editor').dispatchEvent(new ClipboardEvent('paste', { clipboardData:clipboard, bubbles:true, cancelable:true }));
+  }, whitePixel);
+  await page.waitForFunction(() => typeof window.releaseDocumentCreation === 'function');
+  await page.getByRole('tab').last().click();
+  await page.evaluate(() => window.releaseDocumentCreation());
+  await expect(page.locator('#editor')).toHaveValue('Second note');
+  await expect(page.locator('#toast')).toContainText(/could not|cancel/i);
+  expect(await page.evaluate(async () => ({
+    docs:(await Workspace.repository.snapshot()).documents, images:await Workspace.images!.all()
+  }))).toEqual(before);
+});
+test('two real IndexedDB connections cannot both attach an image at 299 records', async ({ page }) => {
+  await ready(page);
+  const result = await page.evaluate(async data => {
+    const w = Workspace;
+    const source = w.active()!;
+    const second = await w.repository.createDocument(source.folderId, 'Second original', 'Second.md');
+    const other = new WorkspaceRepository.Repository(await WorkspaceDB.openDatabase());
+    try {
+      const count = await w.images!.count();
+      const images = Array.from({ length:299 - count }, (_, index) => ({ id:'fixture-image-' + index, data }));
+      await WorkspaceDB.withImages(w.repository.db, 'readwrite', (_, store) => WorkspaceImages.stageNew(store, images));
+      const outcomes = await Promise.allSettled([
+        w.repository.saveAttached(source.id, source.revision, '![A](#img-attach-a)', [{id:'attach-a',data}]),
+        other.saveAttached(second.id, second.revision, '![B](#img-attach-b)', [{id:'attach-b',data}])
+      ]);
+      const snapshot = await w.repository.snapshot();
+      return { count:await w.images!.count(), retained:await Promise.all(['attach-a','attach-b'].map(id => w.images!.get(id))),
+        reports:outcomes.map((outcome, index) => {
+          const original = [source, second][index];
+          const expected = outcome.status === 'fulfilled' ? outcome.value : original;
+          return { outcome:outcome.status, contentMatches:snapshot.documents.find(d => d.id === original.id)?.content === expected.content,
+            revisionMatches:snapshot.documents.find(d => d.id === original.id)?.revision === expected.revision };
+        }) };
+    } finally { other.close(); }
+  }, whitePixel);
+  expect(result.count).toBe(300);
+  expect(result.retained.filter(Boolean)).toEqual([whitePixel]);
+  expect(result.reports.map(report => report.outcome).sort()).toEqual(['fulfilled','rejected']);
+  expect(result.reports.every(report => report.contentMatches && report.revisionMatches)).toBe(true);
+});
+test('HTML export keeps the original filename and embedded image during a tab switch', async ({ page }) => {
+  await ready(page);
+  await page.evaluate(async ([id, data]) => {
+    const w = Workspace;
+    await w.images!.put(data, id);
+    const original = w.active()!;
+    const named = await w.repository.rename('documents', original.id, 'First note.md', original.revision);
+    await w.repository.save(named.id, named.revision, '![Local](#img-shared-pixel)');
+    const next = await w.repository.createDocument(named.folderId, 'Second body', 'Second note.md');
+    await w.refresh(); w.activate(next.id); w.activate(named.id);
+    const store = w.images!;
+    const get = store.get.bind(store);
+    store.get = async id => {
+      if (id === 'shared-pixel') await new Promise<void>(resolve => { window.releaseDocumentCreation = resolve; });
+      return get(id);
+    };
+    void exportHtmlPage();
+  }, [sharedImage,whitePixel]);
+  await page.waitForFunction(() => typeof window.releaseDocumentCreation === 'function');
+  await page.getByRole('tab', { name:'Second note.md', exact:true }).click();
+  await expect(page.locator('#editor')).toHaveValue('Second body');
+  const downloading = page.waitForEvent('download');
+  await page.evaluate(() => window.releaseDocumentCreation());
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe('First note.html');
+  const html = await require('node:fs/promises').readFile(await download.path(), 'utf8');
+  expect(html).toContain(whitePixel);
+  expect(html).toContain('<title>First note</title>');
+});
+async function imageBackup(page:import('@playwright/test').Page) {
+  await ready(page);
+  await page.evaluate(async ([id, data]) => { await Workspace.images!.put(data, id); }, [sharedImage, whitePixel]);
+  await page.locator('#editor').fill(imageNote);
+  await expect(page.locator('#saveStatus')).toHaveText('Saved');
+  const original = await page.evaluate(async () => (await Workspace.repository.snapshot()).documents[0]);
+  const backup = await page.evaluate(() => WorkspaceBackup.encode(Workspace.snapshot));
+  backup.images = [{id:sharedImage,data:redPixel}];
+  return { original, backup };
+}
+async function pickBackup(page:import('@playwright/test').Page, backup:BackupData) {
+  await page.locator('#backupFile').setInputFiles({
+    name: 'image-backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup))
+  });
+}
+test('backup Merge preserves original image bytes and remaps only imported image destinations', async ({ page }) => {
+  const { original, backup } = await imageBackup(page);
+  await pickBackup(page, backup);
+  await page.getByRole('button', { name:'Confirm', exact:true }).click();
+  await expect(page.locator('#workspaceNotice')).toHaveText('Workspace imported');
+  await page.reload();
+  await page.waitForFunction(() => Boolean(globalThis.Workspace));
+  const result = await page.evaluate(async (id) => {
+    const snapshot = await Workspace.repository.snapshot();
+    const imported = snapshot.documents.find(d => d.id !== id)!;
+    const imageId = imported.content.match(/^!\[Pixel\]\(#img-([^)]+)\)/)?.[1] || '';
+    return { original:snapshot.documents.find(d => d.id === id), imported:imported.content, imageId,
+      originalImage:await Workspace.images!.get('shared-pixel'), importedImage:await Workspace.images!.get(imageId) };
+  }, original.id);
+  expect(result.original).toEqual(original);
+  expect(result.originalImage).toBe(whitePixel);
+  expect(result.imageId).not.toBe(sharedImage);
+  expect(result.importedImage).toBe(redPixel);
+  expect(result.imported).toBe(imageNote.replace(sharedImage, result.imageId));
+});
+test('backup Replace rolls back all stores when the image write aborts', async ({ page }) => {
+  const { backup } = await imageBackup(page);
+  const before = await page.evaluate(async () => ({
+    tree:await Workspace.repository.snapshot(), images:await Workspace.images!.all()
+  }));
+  backup.documents[0].content = 'New text\n\n' + imageNote;
+  await page.evaluate(() => {
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (...args:Parameters<IDBObjectStore['add']>) {
+      const request = add.apply(this, args);
+      if (this.name === 'images') request.addEventListener('success', () => this.transaction.abort(), { once:true });
+      return request;
+    };
+  });
+  await pickBackup(page, backup);
+  await page.getByLabel('Import mode').selectOption('replace');
+  await page.getByRole('button', { name:'Confirm', exact:true }).click();
+  await expect(page.locator('#workspaceNotice')).toContainText(/could not|failed|didn't work/i);
+  expect(await page.evaluate(async () => ({
+    tree:await Workspace.repository.snapshot(), images:await Workspace.images!.all()
+  }))).toEqual(before);
+  await expect(page.locator('#editor')).toHaveValue(imageNote);
+});
+test('backup refusal preserves saved state after another tab writes during confirmation', async ({ page, context }) => {
+  const { backup } = await imageBackup(page);
+  await pickBackup(page, backup);
+  await page.getByLabel('Import mode').selectOption('replace');
+  const peer = await context.newPage();
+  try {
+    await ready(peer);
+    await peer.locator('#editor').fill('Written while the restore dialog was open');
+    await expect(peer.locator('#saveStatus')).toHaveText('Saved');
+    const before = await peer.evaluate(async () => ({
+      tree:await Workspace.repository.snapshot(), images:await Workspace.images!.all()
+    }));
+    await page.getByRole('button', { name:'Confirm', exact:true }).click();
+    await expect(page.locator('#workspaceNotice')).toContainText(/changed|conflict/i);
+    expect(await peer.evaluate(async () => ({
+      tree:await Workspace.repository.snapshot(), images:await Workspace.images!.all()
+    }))).toEqual(before);
+  } finally { await peer.close(); }
+});
+test('backup export includes an unsaved draft and restores its attachment in a fresh profile', async ({ page, browser, baseURL }) => {
+  await ready(page);
+  await page.locator('#editor').fill('Durable text');
+  await expect(page.locator('#saveStatus')).toHaveText('Saved');
+  await page.evaluate(async ([id,data]) => {
+    await Workspace.images!.put(data, id);
+    Workspace.repository.save = async () => { throw new DOMException('Full', 'QuotaExceededError'); };
+  }, [sharedImage, whitePixel]);
+  await page.locator('#editor').fill('Draft\n\n' + imageNote);
+  await expect(page.locator('#saveStatus')).toContainText('Save failed');
+  const downloading = page.waitForEvent('download');
+  await page.locator('#exportWorkspace').click();
+  const file = await downloading;
+  expect(file.suggestedFilename()).toBe('md-preview-pro-workspace.json');
+  const fs = require('node:fs/promises');
+  const backup:BackupData = JSON.parse(await fs.readFile(await file.path(), 'utf8'));
+  expect(backup.documents.map(d => d.content).sort()).toEqual(['Draft\n\n' + imageNote, 'Durable text']);
+  expect(backup.images).toEqual([{ id:sharedImage, data:whitePixel }]);
+  const context = await browser.newContext({baseURL});
+  try {
+    const restored = await context.newPage();
+    await ready(restored);
+    await pickBackup(restored, backup);
+    await restored.getByLabel('Import mode').selectOption('replace');
+    await restored.getByRole('button', { name:'Confirm', exact:true }).click();
+    await expect(restored.locator('#workspaceNotice')).toHaveText('Workspace imported');
+    await restored.reload();
+    await restored.waitForFunction(() => Boolean(globalThis.Workspace));
+    const image = await restored.evaluate(() => Workspace.images!.get('shared-pixel'));
+    expect(image).toBe(whitePixel);
+    await restored.evaluate(() => Workspace.activate(Workspace.snapshot.documents.find(d => d.content.startsWith('Draft'))!.id));
+    await expect(restored.locator('#preview img[data-local-image]')).toHaveAttribute('src',whitePixel);
+  } finally { await context.close(); }
+});
 for (const [label, legacy] of [['empty', ''], ['normal', '# Legacy\r\n🌱'], ['oversized', 'x'.repeat(200001)]]) {
   test(`phase 6: real IndexedDB migrates ${label} legacy content once and preserves theme`, async ({ page }) => {
     await page.addInitScript(value => { if (!localStorage.getItem('seeded')) {
@@ -107,6 +311,90 @@ test('phase 6: unavailable IndexedDB preserves legacy and can export a recovery 
   const backup = JSON.parse(await require('node:fs/promises').readFile(await file.path(), 'utf8'));
   expect(backup.documents[0].content).toBe('Edited recovery');
   expect(await page.evaluate(() => localStorage.getItem('md-preview-pro-content'))).toBe('Legacy recovery');
+});
+async function denyStorageOnReload(page:import('@playwright/test').Page, legacy:string|null = null) {
+  await page.addInitScript(value => {
+    if (sessionStorage.getItem('denied-once')) return;
+    sessionStorage.setItem('denied-once', '1');
+    if (value !== null) localStorage.setItem('md-preview-pro-content', value);
+    const factory = window.indexedDB;
+    const open = factory.open.bind(factory);
+    Object.defineProperty(factory, 'open', { configurable: true, value: (...args:Parameters<IDBFactory['open']>) => {
+      Object.defineProperty(factory, 'open', { configurable: true, value: open });
+      throw new DOMException('Denied once', 'SecurityError');
+    } });
+  }, legacy);
+  await page.reload();
+  await expect(page.locator('#saveStatus')).toContainText('Save failed');
+}
+for (const fallback of [null, 'Stale legacy content']) {
+  test(`storage Retry preserves saved ID, revision and body with ${fallback === null ? 'the guide' : 'legacy text'}`, async ({ page }) => {
+    await ready(page);
+    await page.locator('#editor').fill('My durable note');
+    await expect(page.locator('#saveStatus')).toHaveText('Saved');
+    const original = await page.evaluate(async () => (await Workspace.repository.snapshot()).documents);
+    await denyStorageOnReload(page, fallback);
+    await page.locator('#retryStorage').click();
+    await expect(page.locator('#editor')).toHaveValue('My durable note');
+    await page.reload();
+    await page.waitForFunction(() => Boolean(globalThis.Workspace));
+    expect(await page.evaluate(async () => (await Workspace.repository.snapshot()).documents)).toEqual(original);
+  });
+}
+test('storage Retry recovers the latest edit once, including an intentional empty draft', async ({ page }) => {
+  await ready(page);
+  const original = await page.evaluate(async () => {
+    const saved = await Workspace.repository.save(Workspace.active()!.id, Workspace.active()!.revision, 'Stored original');
+    Workspace.state.tabs = []; Workspace.state.active = null; Workspace.persist();
+    return saved;
+  });
+  await denyStorageOnReload(page);
+  await page.locator('#editor').fill('Draft before Retry');
+  await page.evaluate(() => {
+    const open = WorkspaceDB.openDatabase;
+    WorkspaceDB.openDatabase = async () => {
+      await new Promise<void>(resolve => { window.releaseDocumentCreation = resolve; });
+      return open();
+    };
+  });
+  await page.locator('#retryStorage').click();
+  await page.evaluate(() => UI.button('retryStorage').click());
+  await page.locator('#editor').fill('');
+  await page.evaluate(() => window.releaseDocumentCreation());
+  await expect.poll(() => page.evaluate(async () => (await globalThis.Workspace?.repository.snapshot())?.documents.length)).toBe(2);
+  await page.reload();
+  await page.waitForFunction(() => Boolean(globalThis.Workspace));
+  const documents = await page.evaluate(async () => (await Workspace.repository.snapshot()).documents);
+  expect(documents.find(d => d.id === original.id)).toEqual(original);
+  expect(documents.filter(d => d.id !== original.id).map(d => d.content)).toEqual(['']);
+});
+test('failed storage recovery stays downloadable and a second Retry saves one copy', async ({ page }) => {
+  await ready(page);
+  const original = await page.evaluate(async () => (await Workspace.repository.snapshot()).documents[0]);
+  await denyStorageOnReload(page);
+  await page.locator('#editor').fill('Recover this separately');
+  await page.evaluate(() => {
+    const proto = WorkspaceRepository.Repository.prototype;
+    const write = proto.importDocuments;
+    proto.importDocuments = async (...args:Parameters<RepositoryAdapter['importDocuments']>) => {
+      proto.importDocuments = write;
+      throw new DOMException('Full', 'QuotaExceededError');
+    };
+  });
+  await page.locator('#retryStorage').click();
+  await expect(page.locator('#recoveryDraft')).toBeVisible();
+  await expect(page.locator('#editor')).toHaveValue(original.content);
+  expect(await page.evaluate(async () => (await Workspace.repository.snapshot()).documents)).toEqual([original]);
+  const downloading = page.waitForEvent('download');
+  await page.locator('#downloadRecoveryDraft').click();
+  expect(await require('node:fs/promises').readFile(await (await downloading).path(), 'utf8')).toBe('Recover this separately');
+  await page.locator('#retryRecoveryDraft').click();
+  await expect(page.locator('#recoveryDraft')).toBeHidden();
+  await page.reload();
+  await page.waitForFunction(() => Boolean(globalThis.Workspace));
+  const documents = await page.evaluate(async () => (await Workspace.repository.snapshot()).documents);
+  expect(documents.find(d => d.id === original.id)).toEqual(original);
+  expect(documents.filter(d => d.id !== original.id).map(d => d.content)).toEqual(['Recover this separately']);
 });
 test('phase 5: same-origin windows sync and concurrent edits recover without overwriting remote', async ({ page, context }) => {
   await ready(page);
@@ -176,6 +464,42 @@ test('phase 6: synchronization refreshes through IndexedDB when BroadcastChannel
   await ready(page); const other = await context.newPage(); await ready(other);
   await other.locator('#editor').fill('Polling fallback'); await expect(other.locator('#saveStatus')).toHaveText('Saved');
   await expect(page.locator('#editor')).toHaveValue('Polling fallback', { timeout: 10000 }); await other.close();
+});
+test('idle sync and a text save avoid whole-workspace reads and preserve the tab and tree nodes', async ({ page }) => {
+  await ready(page);
+  const evidence = await page.evaluate(async () => {
+    const w = Workspace;
+    const active = w.active()!;
+    await w.repository.change(state => {
+      for (let i = 0; i < 401; i++) state.documents.push({ ...active, id:'fixture-' + i,
+        name:'Fixture ' + i + '.md', content:'12345678\n'.repeat(888) });
+    });
+    await w.refresh();
+    const tab = UI.html('tab-' + active.id);
+    const tree = UI.html('explorerTree').firstElementChild;
+    const original = IDBObjectStore.prototype.getAll;
+    let reads = 0;
+    IDBObjectStore.prototype.getAll = function (...args:Parameters<IDBObjectStore['getAll']>) {
+      reads++;
+      return original.apply(this, args);
+    };
+    try {
+      const start = performance.now();
+      for (let i = 0; i < 5; i++) await w.refreshExternal?.();
+      const idleMs = performance.now() - start;
+      const source = UI.area('editor');
+      source.value = 'Changed content';
+      source.dispatchEvent(new Event('input', { bubbles:true }));
+      const saveStart = performance.now();
+      const saved = await EditorBridge.flush(w);
+      return { reads, idleMs, saveMs:performance.now() - saveStart, saved,
+        sameNodes:tab === UI.html('tab-' + active.id) && tree === UI.html('explorerTree').firstElementChild };
+    } finally { IDBObjectStore.prototype.getAll = original; }
+  });
+  expect(evidence).toMatchObject({ reads:0, saved:true, sameNodes:true });
+  await test.info().attach('402-note probe', { body:JSON.stringify(evidence), contentType:'application/json' });
+  await page.reload();
+  await expect(page.locator('#editor')).toHaveValue('Changed content');
 });
 test('phase 4: title suggestions are explicit, collision safe and respect manual ownership; tab keys work', async ({ page }) => {
   await ready(page);

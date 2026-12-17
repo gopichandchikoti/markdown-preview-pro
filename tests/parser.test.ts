@@ -39,6 +39,13 @@ test('footnotes are numbered in order of use with a back link and no stray defin
   assert.doesNotMatch(html, /\[\^a\]:/);
 });
 
+test('code preserves literal Markdown next to real formatting and footnotes', () => {
+  const html = load()('```text\n[^literal]: Keep exactly\n```\n\n`**literal**` and **bold**[^real]\n\n[^real]: Footnote');
+  assert.match(html, /<code>\[\^literal\]: Keep exactly<\/code>/);
+  assert.match(html, /<code>\*\*literal\*\*<\/code> and <strong>bold<\/strong>/);
+  assert.match(html, /fn-def-1"><span>Footnote<\/span>/);
+});
+
 test('inline and display math become placeholders; money and escaped dollars stay text', () => {
   const parse = load();
   assert.match(parse('Energy $E = mc^2$ here'), /<span class="math-inline">E = mc\^2<\/span>/);

@@ -5,7 +5,7 @@ formatting tools and workspace backups. No account, cloud API, telemetry, AI or 
 
 ![Workspace with Explorer, tabs and split editor](docs/assets/workspace-desktop.png)
 
-Version **1.0.0**, browser application. Node **22.13+** serves the app on Windows, macOS or Linux;
+Version **1.0.0**, browser application. Use **Node 22.23.5 or a newer Node 22 patch** to build and verify the app;
 current browser evidence is Windows/Edge. There is no native installer or published download pipeline.
 
 Existing demo: [MD Preview Pro](https://markdown-preview-pro.vercel.app) (previous published version;
@@ -21,9 +21,9 @@ Open **http://127.0.0.1:4175**. PORT selects another loopback port. Keep the sam
 port and browser profile to reopen your workspace. No .env file is read. Serve over HTTP using the
 included exact-allowlist server. Opening index.html directly is unsupported; assets compile into dist/.
 
-After pulling changes or adding files, run `npm run build` and then `npm run restart`. The server keeps its file
-list in memory, so an older copy still running on the port serves 404 for new files. `npm run restart` stops an older
-Node server on the same port and starts a fresh one.
+After pulling changes or adding files, stop your local server with Ctrl+C, run `npm run build`, then
+start it again. The local server refreshes its asset list at startup. If the port is occupied,
+`npm run restart` reports the conflict. Use `PORT` to launch a separate local instance.
 
 ## Workspace
 
@@ -55,15 +55,21 @@ Node server on the same port and starts a fresh one.
   tokenizer, not a full grammar.
 - **Math** (`$x^2$` inline, `$$ ... $$` display) renders with bundled KaTeX; **Mermaid** diagrams render from a
   ```` ```mermaid ```` fence (bundled Mermaid, `securityLevel: strict`). Both libraries load lazily from the app's own
-  origin; if one fails to load under the CSP, the source stays visible as text. Exported HTML keeps math as `$..$` text.
+  origin when their examples enter the preview. If a renderer fails, its source stays visible. Exported HTML
+  keeps math as `$..$` text and includes a rendered diagram image when available.
 - **Images**: paste an image into the editor or use the toolbar button. Large images are downscaled and stored in a
   separate IndexedDB store; the Markdown only holds `![alt](#img-ID)`. PNG, JPEG, WebP and GIF up to about 3 MB of
-  data each, 300 images maximum; SVG is rejected. Unreferenced images are pruned at startup. Workspace backups include
-  referenced images in an optional `images` field (backup version stays 1; older backups import unchanged).
+  data each, 300 images maximum and up to four files per insertion. The note and attachments save together.
+  Detached images are retained for other open windows and older drafts. Workspace backups include referenced
+  images in an optional `images` field. Version 1 archives without images are accepted with a missing-image notice.
 - **Command palette** (Ctrl/Cmd+K) searches files and actions. **Keyboard shortcuts** list: Ctrl/Cmd+/.
 - **Focus mode** (Ctrl/Cmd+.) hides the interface and offers a Write / Read switch. Escape or Exit focus leaves it.
 - **Select** in the Explorer shows checkboxes, Select all (Shift-click selects a range) and Delete selected.
 - Drag a file or folder onto a folder to move it; drag a tab to reorder it, or press Alt+Left/Right on a tab.
+- **Explorer order** never depends on storage. Each folder keeps a custom order: the order you imported
+  or arranged, with numbers sorted naturally (Day 2 before Day 10). Drag onto the top or bottom half of an
+  item, or press Alt+Up/Down, to move it. The sort menu next to the filter can show the selected folder
+  by name (A-Z or Z-A), creation date or last edit; each folder remembers its choice on this device.
 - **Export as HTML page** downloads a standalone styled page. **Print or save as PDF** uses the browser print dialog
   with the preview only.
 
@@ -74,6 +80,10 @@ page lifecycle events also request saves. **Saved** means the transaction comple
 keeps the draft in the window and blocks closing its tab; use Retry or Export workspace. A sudden
 browser/OS crash can lose edits that have not committed. Do not close a window containing failed saves.
 
+If storage is unavailable at startup, **Retry save / storage** reopens the saved workspace. Edits made
+while storage was unavailable are saved as a separate **Recovered draft.md**. If that write fails,
+the workspace offers **Save recovered draft** and **Download recovered draft**.
+
 Same-origin windows refresh through BroadcastChannel, plus IndexedDB checks on focus and every two
 seconds while visible. Concurrent changes cause **Conflict**; keep local as a separate recovered file,
 or confirm reloading the stored version. Neither option silently overwrites the other window’s file.
@@ -82,15 +92,21 @@ On upgrade, md-preview-pro-content migrates exactly once, including empty string
 The legacy key remains untouched; md-preview-theme remains supported. Oversized content remains stored
 and exportable, while parsing/saving is blocked until within the original per-document limits:
 **200,000 characters, 10,000 lines, 10,000 characters per line**. Workspace limits are **10,000 total
-files/folders** and **64 folder levels**. Large-workspace performance has not been benchmarked.
+files/folders** and **64 folder levels**. The architecture guide records synthetic workspace checks
+with up to 2,000 notes.
 
 **Export workspace** downloads versioned JSON, including separate copies of unsaved drafts when needed.
 **Import workspace** validates UTF-8/JSON, records, names, references, cycles and limits, then previews
-counts and asks for Merge (new IDs) or destructive Replace. Replacement is atomic and refuses a stale
-workspace. Imports count actual streamed bytes before retention and are limited to **32 MiB**. Exceptionally large legacy exports may exceed that import
-limit; the UI warns you. Keep those originals and export individual Markdown files before clearing data.
-If corrupted storage cannot be validated, raw recovery JSON can require manual inspection rather than
-normal import. No ZIP export is included.
+counts and asks for Merge (new IDs) or destructive Replace. Documents and images commit atomically.
+Updates from another window invalidate a pending restore. Imports count actual streamed bytes and are
+limited to **32 MiB**. Replacement retains previously stored image blobs, so combined image capacity
+can prevent a restore. A fresh profile has its own storage capacity.
+
+When a complete backup exceeds the limit or referenced media cannot be read, the app downloads a
+separately named text recovery file for manual use. For image-heavy workspaces, use **Export current
+note as backup** from the command palette for portable copies of individual notes and attachments.
+The same 32 MiB limit applies to a single-note backup. Keep Markdown and HTML exports for notes that
+exceed it.
 
 Browser data is not a permanent backup. Clearing site data, changing profile/origin/device, or ending an
 incognito session can remove or isolate files. There is no cross-device or native filesystem sync.
@@ -119,7 +135,9 @@ scoped evidence; full WCAG certification, assistive-technology and physical-devi
 The preserved flow is bounded parser → DOMPurify → detached safe DOM → preview. HTML copy uses the same
 sanitizer. Scripts, unsafe URLs, active markup and clobbering names/IDs are excluded. External images get
 no src until an explicit per-image Load remote image action. This sends the image URL and IP address to
-its host. Following links contacts their hosts; no referrer is sent. No remote runtime code/fonts load.
+its host. HTML copy and standalone HTML omit remote images and show their descriptions. Standalone
+HTML embeds saved local images. Printing uses the current preview, including any images loaded with
+consent. Following links contacts their hosts. The app sends no referrer.
 
 All authored interface copy lives in public/markdown-preview-pro.model.json. Build validates it and
 bundles a generated local copy; runtime does not fetch translations. English ships today. The adapter
@@ -136,9 +154,9 @@ checks locale parity/placeholders and falls back to English for unsupported devi
 
 Browser tests default to installed Edge. For installed Playwright Chromium, set E2E_CHANNEL=chromium.
 Set E2E_PORT to an unused loopback port when the local app already runs at 4175. CI installs Chromium. TypeScript 7.0.2 compiles application, tooling and test source into ignored dist/.
-Builds also prepare the locked DOMPurify runtime/license and generated content data. Browser JavaScript
-is compiler output; DOMPurify is the only JavaScript vendor asset. React/Next.js are unnecessary for the
-current local-only workflow.
+Builds use the lockfile to supply DOMPurify, KaTeX and Mermaid, with their licenses in the public artifact.
+The local server serves that same artifact. Vercel's source configuration selects `public/` and supplies
+its response headers.
 
 | Event | Behavior |
 |---|---|
@@ -147,10 +165,9 @@ current local-only workflow.
 | Deployment / release | Not configured; no publish authorization |
 
 Dated phase gates, final command evidence and limitations are in [the architecture guide](docs/ARCHITECTURE.md).
-Local verification on 2026-11-17 passed strict TypeScript, 30 Node tests, 26 Edge browser tests
-and the dependency audit (zero findings). Hosted results are separate from local results. SAST,
-combined browser/Node coverage and field performance remain gaps; the measured unit subset is below
-inherited 90% coverage targets.
+Local verification on 2026-11-30 passed strict TypeScript, 113 Node tests, 41 Edge browser tests,
+the secret scan and the dependency audit. Combined browser/Node coverage and field performance
+remain unmeasured. The measured Node subset is below the inherited coverage targets.
 
 ## Source
 

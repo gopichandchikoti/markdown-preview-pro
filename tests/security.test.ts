@@ -75,3 +75,13 @@ test('stored-image references become data attributes without a src, and look-ali
   assert.ok(fragment.querySelector('.math-inline')); assert.ok(fragment.querySelector('.mermaid-block'));
   window.close();
 });
+test('input the sanitizer cannot parse renders nothing instead of raw markup', () => {
+  const window = new JSDOM('').window;
+  const real = createDOMPurify(window);
+  let calls = 0;
+  const failing = { sanitize: (html:string, config:object) => (++calls === 1 ? null : real.sanitize(html, config as any)) };
+  const fragment = createSecurity(failing).sanitize('<p>unparsed</p>');
+  assert.equal(fragment.childNodes.length, 0);
+  assert.throws(() => createSecurity({ sanitize: () => null }).sanitize('<p>x</p>'), /sanitizer/);
+  window.close();
+});
