@@ -41,10 +41,13 @@ async function phoneLayout(page: import('@playwright/test').Page) {
   });
 }
 
-for (const size of [{ width: 390, height: 844 }, { width: 360, height: 740 }]) {
-  test(`phone ${size.width}x${size.height}: one toolbar row and room for both panes`, async ({ page }) => {
+const FONTS = [['system', ''], ['wide monospace', '*{font-family:"Courier New", monospace !important}']] as const;
+for (const size of [{ width: 390, height: 844 }, { width: 360, height: 740 }])
+for (const [fontName, css] of FONTS) {
+  test(`phone ${size.width}x${size.height} (${fontName}): one toolbar row and room for both panes`, async ({ page }) => {
     await page.setViewportSize(size);
     await page.goto('/'); await page.waitForFunction(() => Boolean(globalThis.Workspace?.snapshot));
+    if (css) await page.addStyleTag({ content: css });
     const layout = await phoneLayout(page);
     expect(layout.pageOverflow).toBeLessThanOrEqual(0);
     expect(layout.offscreen).toEqual([]);
@@ -67,4 +70,21 @@ test('phone: every toolbar control stays reachable by keyboard, and the Explorer
   expect(seen).toEqual({ last: true, toggle: true });
   await page.locator('#explorerToggle').click();
   await expect(page.locator('#explorer')).toBeVisible();
+});
+
+test('phone 320px with wide monospace text: the page never scrolls sideways and the save row stays one line', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 850 });
+  await page.goto('/'); await page.waitForFunction(() => Boolean(globalThis.Workspace?.snapshot));
+  await page.addStyleTag({ content: '*{font-family:"Courier New", monospace !important}' });
+  await page.locator('#editor').fill('# Narrow\n\n- [ ] Item');
+  await expect(page.locator('#preview h1')).toHaveText('Narrow');
+  const layout = await page.evaluate(() => ({
+    overflow: document.documentElement.scrollWidth - innerWidth,
+    saveRow: Math.round(document.querySelector('.tab-bar + .workspace-feedback')!.getBoundingClientRect().height),
+    offPage: [...document.querySelectorAll('body *')].filter(e => !e.closest('.toolbar') && !e.closest('.explorer') && !e.closest('dialog'))
+      .filter(e => { const b = e.getBoundingClientRect(); return b.width > 0 && b.right > innerWidth + 1; }).map(e => e.id || e.tagName),
+  }));
+  expect(layout.overflow).toBeLessThanOrEqual(0);
+  expect(layout.offPage).toEqual([]);
+  expect(layout.saveRow).toBeLessThanOrEqual(48);
 });

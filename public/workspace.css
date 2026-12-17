@@ -299,9 +299,15 @@ body.focus-mode .content { background: var(--bg-card); }
   .workspace-main { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: repeat(6, auto) minmax(0, 1fr); }
   .workspace-main > * { grid-column: 1 / -1; min-width: 0; }
   .tab-bar { grid-row: 1; }
-  .markdown-import-bar { grid-row: 2; grid-column: 1; padding: 6px 0 6px 10px; background: var(--bg-card); }
+  .markdown-import-bar { grid-row: 2; grid-column: 1; min-width: 0; max-width: 42vw; padding: 6px 0 6px 10px; background: var(--bg-card); }
   .markdown-import-bar > span { display: none; }
-  .tab-bar + .workspace-feedback { grid-row: 2; grid-column: 2; gap: 6px; padding: 6px 10px; }
+  #markdownOpen { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Save state, retry and layout share one row on phones; wide text shrinks the save text and the menu, never the page. */
+  .tab-bar + .workspace-feedback { grid-row: 2; grid-column: 2; flex-wrap: nowrap; min-width: 0; gap: 6px; padding: 6px 10px; }
+  .tab-bar + .workspace-feedback > * { min-width: 0; }
+  #saveStatus { flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #retryStorage { flex: none; }
+  #layoutSelect { flex: 0 1 auto; max-width: 48%; }
   #workspaceNotice { grid-row: 3; } #recoveryDraft { grid-row: 4; } #conflictActions { grid-row: 5; } #titleSuggestion { grid-row: 6; }
   #emptyWorkspace, #documentPanel { grid-row: 7; }
 }
