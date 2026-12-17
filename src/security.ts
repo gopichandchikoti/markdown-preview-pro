@@ -21,17 +21,20 @@
   }
 
   function createSecurity(purifier:typeof import('dompurify')):SecurityAdapter {
+    const purify = (html:string) => purifier.sanitize(html, {
+      ALLOWED_TAGS: ['p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a', 'img',
+        'ul', 'ol', 'li', 'strong', 'em', 'del', 'blockquote', 'pre', 'code', 'span', 'div',
+        'table', 'thead', 'tbody', 'tr', 'th', 'td', 'input', 'button', 'sup'],
+      ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'class', 'type', 'checked'],
+      ALLOW_DATA_ATTR: false,
+      ALLOW_ARIA_ATTR: false,
+      SANITIZE_NAMED_PROPS: true,
+      RETURN_DOM_FRAGMENT: true,
+    });
     function sanitize(html:string) {
-      const fragment = purifier.sanitize(html, {
-        ALLOWED_TAGS: ['p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a', 'img',
-          'ul', 'ol', 'li', 'strong', 'em', 'del', 'blockquote', 'pre', 'code', 'span', 'div',
-          'table', 'thead', 'tbody', 'tr', 'th', 'td', 'input', 'button', 'sup'],
-        ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'class', 'type', 'checked'],
-        ALLOW_DATA_ATTR: false,
-        ALLOW_ARIA_ATTR: false,
-        SANITIZE_NAMED_PROPS: true,
-        RETURN_DOM_FRAGMENT: true,
-      });
+      // DOMPurify returns null for input it cannot parse; fail closed with an empty preview, never raw markup.
+      const fragment = purify(html) ?? purify('');
+      if (!fragment) throw new Error('The HTML sanitizer could not produce a safe preview.');
       for (const link of fragment.querySelectorAll('a')) {
         if (link.getAttribute('href') === '#') { link.removeAttribute('target'); link.removeAttribute('rel'); continue; }
         const href = safeUrl(link.getAttribute('href') || '');

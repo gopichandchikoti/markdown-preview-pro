@@ -12,7 +12,7 @@ const assets = new Map<string, readonly [string, string]>([
   ['/workspace.css', ['public/workspace.css', 'text/css; charset=utf-8']],
   ['/public/markdown-preview-pro.model.json', ['public/markdown-preview-pro.model.json', 'application/json; charset=utf-8']],
   ...['dom.js', 'app.js', 'parser.js', 'security.js', 'content.js', 'content-data.js', 'json.js', 'files.js',
-    'workspace/model.js', 'workspace/db.js', 'workspace/migration.js', 'workspace/images.js', 'workspace/repository.js',
+    'workspace/model.js', 'workspace/order.js', 'workspace/db.js', 'workspace/migration.js', 'workspace/images.js', 'workspace/repository.js',
     'workspace/workspace-state.js', 'workspace/dialog.js', 'workspace/explorer.js', 'workspace/tabs.js',
     'workspace/actions.js', 'workspace/controller.js', 'workspace/start.js', 'workspace/title.js',
     'workspace/shortcuts.js', 'workspace/sync.js', 'workspace/backup.js', 'workspace/markdown-files.js',

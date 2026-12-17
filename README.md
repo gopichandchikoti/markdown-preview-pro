@@ -64,6 +64,10 @@ Node server on the same port and starts a fresh one.
 - **Focus mode** (Ctrl/Cmd+.) hides the interface and offers a Write / Read switch. Escape or Exit focus leaves it.
 - **Select** in the Explorer shows checkboxes, Select all (Shift-click selects a range) and Delete selected.
 - Drag a file or folder onto a folder to move it; drag a tab to reorder it, or press Alt+Left/Right on a tab.
+- **Explorer order** never depends on storage. Each folder keeps a custom order: the order you imported
+  or arranged, with numbers sorted naturally (Day 2 before Day 10). Drag onto the top or bottom half of an
+  item, or press Alt+Up/Down, to move it. The sort menu next to the filter can show the selected folder
+  by name (A-Z or Z-A), creation date or last edit; each folder remembers its choice on this device.
 - **Export as HTML page** downloads a standalone styled page. **Print or save as PDF** uses the browser print dialog
   with the preview only.
 

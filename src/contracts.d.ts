@@ -1,5 +1,8 @@
 type EntityKind = 'folders' | 'documents';
 type SaveStatus = 'saved' | 'saving' | 'dirty' | 'failed' | 'conflict';
+type WorkspaceSortMode = 'custom' | 'name-asc' | 'name-desc' | 'created-desc' | 'created-asc' | 'modified-desc' |
+  'modified-asc';
+type ErrorDetail = Record<string, string>;
 interface MarkdownImport { name:string; content:string }
 type MarkdownFile = Pick<File,'name'|'size'|'stream'>;
 interface WorkspaceFolder {
@@ -17,6 +20,8 @@ interface WorkspaceSnapshot { folders: WorkspaceFolder[]; documents: WorkspaceDo
 interface WorkspaceView {
   tabs: string[]; active: string | null; selectedFolder: string | null; expanded: string[]; sidebar: boolean;
   layout: 'split' | 'editor' | 'preview'; split: number; sync: boolean; wrap: boolean; outline: boolean;
+  /** Per-folder Explorer order, keyed by folder id; a missing entry means custom order. */
+  sort: Record<string, WorkspaceSortMode>;
 }
 interface DocumentSession {
   document: WorkspaceDocument; content: string; start: number; end: number; direction: 'forward' | 'backward' | 'none';
@@ -26,7 +31,7 @@ interface DocumentSession {
 interface ContentModelShape { schemaVersion: number; defaultLocale: string; locales: Record<string, Record<string, string>> }
 interface ContentAdapter { t(key: string, values?: Record<string, string | number>): string; locale: string }
 interface ModelAPI {
-  MAX_ITEMS: number; MAX_DEPTH: number; MAX_IMPORT_FILES:number; id(): string; fail(code: string): never;
+  MAX_ITEMS: number; MAX_DEPTH: number; MAX_IMPORT_FILES:number; id(): string; fail(code: string, detail?: ErrorDetail): never;
   text(key: string, values?: Record<string, string | number>): string;
   normalizeName(value: string, file?: boolean): string;
   uniqueName<T extends {id:string;name:string}>(records: T[], parentKey: keyof T, parentId: string | null,
@@ -34,7 +39,7 @@ interface ModelAPI {
   untitled(documents: WorkspaceDocument[], folderId: string): string;
   validateTree(value: { folders: WorkspaceFolder[]; documents: WorkspaceDocument[]; meta?: MetadataRecord[] }): true;
   generation(state: WorkspaceSnapshot): number; marker(state: WorkspaceSnapshot): InitializationMarker;
-  WorkspaceError: new(code: string) => Error & {code:string};
+  WorkspaceError: new(code: string, detail?: ErrorDetail) => Error & {code:string; detail?:ErrorDetail};
 }
 interface ImageRecord { id: string; data: string; createdAt?: number }
 interface ImageAdapter {
@@ -64,6 +69,9 @@ interface RepositoryAdapter {
   move(kind: EntityKind, id: string, parentId: string | null, revision?: string): Promise<WorkspaceFolder | WorkspaceDocument>;
   duplicate(id: string): Promise<WorkspaceDocument>;
   duplicateFolder(id:string):Promise<WorkspaceFolder>;
+  /** Writes the complete sibling order of one kind; `moved` first re-parents that item in the same transaction. */
+  reorder(kind: EntityKind, parentId: string | null, orderedIds: ReadonlyArray<string>,
+    moved?: { id: string; revision?: string }): Promise<WorkspaceFolder | WorkspaceDocument | null>;
   remove(kind: EntityKind, id: string, generation: number): Promise<void>;
   removeMany(items: ReadonlyArray<{kind:EntityKind;id:string}>, generation: number): Promise<void>;
   close(): void;
@@ -81,6 +89,7 @@ interface WorkspaceInstance {
   run(action:()=>Promise<unknown>|unknown): Promise<boolean>; refresh(): Promise<void>;
   activate(id:string, focus?:boolean): void; close(id:string): Promise<void>; newFile(tab?:boolean): Promise<void>;
   select(selection:SelectionRef): void; expand(id:string, force?:boolean): void; sidebar(visible?:boolean):void;
+  sortMode(folderId:string|null): WorkspaceSortMode; setSort(folderId:string, mode:WorkspaceSortMode): void;
   render():void; broadcast?:()=>void; refreshExternal?:()=>Promise<void>;
   realSave?: RepositoryAdapter['save'];
 }
@@ -131,7 +140,8 @@ declare var MarkdownFiles: {
   read(files:ReadonlyArray<MarkdownFile>):Promise<MarkdownImport[]>; MAX_FILE_BYTES:number; MAX_BATCH_BYTES:number;
 };
 declare var WorkspaceMarkdownImport: { bind():void; open(files:ReadonlyArray<MarkdownFile>):Promise<void> };
-declare var WorkspaceActions: {bind(w:WorkspaceInstance):void; cycle(w:WorkspaceInstance,direction:number):boolean; path(w:WorkspaceInstance,id:string|null):string; moveItem(w:WorkspaceInstance,id:string,destination:string|null):Promise<void>};
+declare var WorkspaceActions: {bind(w:WorkspaceInstance):void; cycle(w:WorkspaceInstance,direction:number):boolean; path(w:WorkspaceInstance,id:string|null):string; moveItem(w:WorkspaceInstance,id:string,destination:string|null):Promise<void>;
+  placeItem(w:WorkspaceInstance,id:string,targetId:string,after:boolean):Promise<void>; nudge(w:WorkspaceInstance,id:string,offset:number):Promise<void>};
 interface TabsOptions {
   container:HTMLElement;documents:WorkspaceDocument[];state:WorkspaceView;statuses:Map<string,SaveStatus>;
   activate(id:string,focus?:boolean):void;close(id:string):void;reorder(id:string,target:string,after:boolean):void;
@@ -141,10 +151,21 @@ interface ExplorerOptions {
   container:HTMLElement;snapshot:WorkspaceSnapshot;state:WorkspaceView;selected:SelectionRef;query:string;
   select(selection:SelectionRef):void;open(id:string):void;expand(id:string):void;
   mode:boolean;checked:ReadonlySet<string>;check(id:string,range:boolean):void;move(id:string,destination:string|null):void;
+  order(folderId:string|null):WorkspaceSortMode; place(id:string,targetId:string,after:boolean):void;
 }
 declare var WorkspaceExplorer: {
   renderExplorer(options:ExplorerOptions):void;
-  keyboard(container:HTMLElement,expand:(id:string)=>void,collapse:(id:string)=>void,select:(id:string)=>void):void;
+  keyboard(container:HTMLElement,expand:(id:string)=>void,collapse:(id:string)=>void,select:(id:string)=>void,
+    nudge:(id:string,offset:number)=>void):void;
+};
+declare var WorkspaceOrder: {
+  SORT_MODES:ReadonlyArray<WorkspaceSortMode>; isSortMode(value:unknown):value is WorkspaceSortMode;
+  compareNames(a:string,b:string):number;
+  sortRecords<T extends Pick<WorkspaceFolder,'id'|'name'|'sortOrder'|'createdAt'|'updatedAt'>>(records:ReadonlyArray<T>,
+    mode:WorkspaceSortMode):T[];
+  children(snapshot:Pick<WorkspaceSnapshot,'folders'|'documents'>, parentId:string|null,
+    mode:WorkspaceSortMode):Array<WorkspaceFolder|WorkspaceDocument>;
+  nextOrder(siblings:ReadonlyArray<{sortOrder:number}>, floor?:number):number;
 };
 declare var StrictJSON: {parseJSON(text:string):unknown};
 interface SecurityAdapter {

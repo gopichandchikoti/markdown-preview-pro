@@ -120,6 +120,19 @@ rejected. Files normalize the .md extension. Duplication adds a numbered suffix 
 subtree to independent folder/document IDs while preserving content. Ordinary
 writes preserve the original 200,000 character / 10,000 line / 10,000 character-per-line limits.
 
+Explorer order (src/workspace/order.ts) is deterministic. Each folder lists its folders, then its files.
+Custom order, the default, sorts by stored sortOrder, then natural name (Intl.Collator `en`, numeric,
+base sensitivity: Day 2 before Day 10), then ID. Name A-Z/Z-A and created/modified newest/oldest
+modes fall back to natural name, custom order and ID. Original/imported order and custom order are one
+mode: reordering rewrites sortOrder. A folder's mode is device UI state (WorkspaceView.sort, keyed by
+folder ID; custom is stored as no entry; unknown folders/modes are dropped on load). Top-level folders
+always use custom order. New, moved and duplicated items go after their siblings
+(max(now, largest sibling sortOrder + 1)). A Markdown batch is ranked by natural name; tabs still open in
+picked order. Folder duplication keeps every inner sortOrder. Backups already carry sortOrder, so
+export, merge and replace keep order; existing data displays correctly without reimport.
+Reordering (drag before/after, Alt+Up/Down) writes the visible order. A folder shown by name or date
+switches to custom order and says so.
+
 Initialization reads md-preview-pro-content only when the transactional initialized marker is absent.
 A null check distinguishes missing from empty. One My Notes folder and one blank/imported Untitled 1.md
 are inserted with the marker in one readwrite transaction; serialized multi-window initialization cannot
@@ -138,7 +151,15 @@ rename/move of documents also require the current revision. Each successful writ
 revision. Folder moves validate the complete resulting graph, preventing self/descendant moves. Delete
 requires the workspace generation captured before confirmation and removes subtree files atomically.
 Restore uses the same generation protection and changes imported revisions to invalidate old editors.
-Failures use internal semantic error codes; UI resolves bounded actionable model messages.
+Failures use internal semantic error codes; UI resolves bounded actionable model messages. Validation
+errors may carry a detail (record name, clipped to 80 printable characters, and field). When the model has
+an `error.<code>.detail` message, the notice names the record, for example a backup file name without .md
+(code missingExtension) or a field with an invalid value.
+
+Reorder(kind, parentId, orderedIds, moved?) must list every current same-kind sibling exactly once; a
+stale or partial list is refused as conflict, so a window cannot hide items another window added.
+With moved, the item is re-parented in the same transaction after the usual revision check (documents
+get a new revision). Reordering alone changes no revision or updatedAt.
 
 ImportDocuments accepts a destination folder ID (or null for My Notes) and 1-32 name/content pairs.
 The repository validates document limits, names, references and total entity limits, assigns new IDs
@@ -226,6 +247,9 @@ that sanitizer. Scripts, event handlers, SVG, embedded documents, forms, unsafe 
 names and unsafe URL schemes are removed. Tasks/code controls use delegated listeners. Every remote
 image loses src before insertion; only an explicit per-image action can assign a validated HTTP(S) URL.
 Links permit HTTP(S)/mailto/relative URLs without credentials and use noopener/noreferrer.
+DOMPurify is locked at 3.5.1 (fixes advisory GHSA-hrxw-jjj6-2g2j, which made `npm audit` fail CI on
+3.4.x). Since 3.5, sanitize can return null for input it cannot parse; the preview then fails closed with
+an empty fragment, never raw markup.
 
 | Data | Destination | Purpose / trigger | Retention / control |
 |---|---|---|---|
@@ -320,6 +344,7 @@ Current run date: 2026-11-17. Final delivery uses the authorized feature branch/
 | Phase 5 reliability | External sync, conflicts, quota/retry | sync/bridge | Passed 7 browser journeys before backup | Uncommitted crash loss possible |
 | Phase 6 backup/QA | Round trip, invalid import, migration/storage and responsive QA | backup/tests/e2e | Final evidence below | 32 MiB import bound |
 | Markdown drop/picker | Original filename tab, preview, durable copy, safe batch failure/collisions | files/markdown-files/markdown-import/repository | Verified: 6 Node and 6 browser journeys | UTF-8/size limits; no native write-back |
+| Explorer ordering (P0) | Deterministic natural order, 7 modes, per-folder choice, drag/keyboard reorder, order kept by import/duplicate/move/backup, named backup errors | order/explorer/actions/repository/model/backup | Verified 2026-12-15: regression failed on main c98b578 (storage order), then 24 new Node and 6 new Edge tests passed, including the real 35-document course backup (env-gated) | Sort choice is per device; root folders use custom order only |
 
 Markdown import enhancement, 2026-11-17: baseline 0b9782d, integrated with origin/main a83674a after
 the earlier workspace PR was merged and main moved the static shell/styles into public/. Standard

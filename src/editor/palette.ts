@@ -116,7 +116,7 @@ function openShortcuts() {
   const rows:Array<[string,string]> = [['Ctrl+K','shortcuts.palette'], ['Ctrl+/','shortcuts.help'], ['Ctrl+N','shortcuts.newFile'],
     ['Ctrl+W','shortcuts.closeTab'], ['Ctrl+Tab','shortcuts.nextTab'], ['Ctrl+1 … 9','shortcuts.tabNumber'], ['Ctrl+B','shortcuts.bold'],
     ['Ctrl+I','shortcuts.italic'], ['Ctrl+S','shortcuts.download'], ['Ctrl+F','shortcuts.find'], ['Ctrl+.','shortcuts.focus'],
-    [Content.t('shortcuts.keyEsc'), 'shortcuts.leave']];
+    [Content.t('shortcuts.keyEsc'), 'shortcuts.leave'], [Content.t('shortcuts.keyReorder'), 'shortcuts.reorder']];
   for (const [keys, label] of rows) {
     const dt = document.createElement('dt'); const kbd = document.createElement('kbd'); kbd.textContent = keys; dt.append(kbd);
     const dd = document.createElement('dd'); dd.textContent = Content.t(label); body.append(dt, dd);

@@ -9,9 +9,12 @@
     return value !== null && typeof value === 'object' && !Array.isArray(value);
   }
   function validate(value:unknown):BackupData {
-    if (!isRecord(value) || value.format !== 'md-preview-pro' || value.version !== 1 ||
-        !isRecord(value.metadata) || value.metadata.schemaVersion !== 1 ||
-        !Array.isArray(value.folders) || !Array.isArray(value.documents)) return M.fail('backupLimit');
+    if (!isRecord(value)) return M.fail('backupLimit');
+    const field = value.format !== 'md-preview-pro' ? 'format' : value.version !== 1 ? 'version' :
+      !isRecord(value.metadata) || value.metadata.schemaVersion !== 1 ? 'metadata' :
+        !Array.isArray(value.folders) ? 'folders' : !Array.isArray(value.documents) ? 'documents' : '';
+    if (field) M.fail('backupLimit', { field });
+    if (!Array.isArray(value.folders) || !Array.isArray(value.documents)) return M.fail('backupLimit');
     const records = { folders:value.folders, documents:value.documents };
     M.validateTree(records);
     // The record validator above checks every field before this typed boundary copies the contract.

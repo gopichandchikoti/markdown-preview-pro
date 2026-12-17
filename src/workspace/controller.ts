@@ -35,7 +35,11 @@
       const key = 'error.' + (error instanceof Error && 'code' in error ? error.code : '');
       const known = Object.hasOwn(root.ContentModel.locales.en, key);
       if (!known) console.error('Workspace operation failed', error);
-      this.notice(t(known ? key : 'common.error'));
+      // Validation errors name the file or field, so a person can fix a backup instead of guessing.
+      const detail = error instanceof Error && 'detail' in error && error.detail && typeof error.detail === 'object' ?
+        Object.fromEntries(Object.entries(error.detail).filter((e):e is [string, string] => typeof e[1] === 'string')) : null;
+      if (known && detail && Object.hasOwn(root.ContentModel.locales.en, key + '.detail')) this.notice(t(key + '.detail', detail));
+      else this.notice(t(known ? key : 'common.error'));
     }
     async run(action:()=>Promise<unknown>|unknown) {
       this.activity++;
@@ -110,6 +114,12 @@
       if (force === true || (force !== false && !expanded.has(id))) expanded.add(id); else expanded.delete(id);
       this.state.expanded = [...expanded]; this.render(); this.persist();
     }
+    sortMode(folderId:string|null):WorkspaceSortMode { return (folderId && this.state.sort[folderId]) || 'custom'; }
+    setSort(folderId:string, mode:WorkspaceSortMode) {
+      this.state.sort = Object.fromEntries([...Object.entries(this.state.sort).filter(([id]) => id !== folderId),
+        ...(mode === 'custom' ? [] : [[folderId, mode] as const])]);
+      this.render(); this.persist();
+    }
     reorderTab(id:string, target:string, after:boolean) {
       const rest = this.state.tabs.filter(tab => tab !== id); const at = rest.indexOf(target);
       if (at < 0 || !this.state.tabs.includes(id)) return;
@@ -139,6 +149,7 @@
       root.WorkspaceExplorer.renderExplorer({ container: byId('explorerTree'), snapshot: this.snapshot,
         state: this.state, selected: this.selected, query: this.query,
         mode: this.selectMode, checked: this.multi, check: (id, range) => this.check(id, range), move: (id, destination) => this.run(() => root.WorkspaceActions.moveItem(this, id, destination)),
+        order: id => this.sortMode(id), place: (id, target, after) => this.run(() => root.WorkspaceActions.placeItem(this, id, target, after)),
         select: selected => this.select(selected), open: id => this.activate(id), expand: id => this.expand(id) });
       byId('workspaceShell').classList.toggle('sidebar-hidden', !this.state.sidebar);
       byId('explorerToggle').setAttribute('aria-expanded', String(this.state.sidebar));
@@ -150,6 +161,10 @@
         UI.button('action-' + name).disabled = !this.selected?.id;
       byId('action-duplicate').textContent = t(this.selected.kind === 'folders' ?
         'workspace.duplicateFolder' : 'workspace.duplicate');
+      const sort = UI.select('explorerSort'); const folder = this.snapshot.folders.find(f => f.id === this.state.selectedFolder);
+      const sortLabel = t('workspace.sort.label', { folder: folder?.name ?? t('workspace.root') });
+      sort.disabled = !folder; sort.value = this.sortMode(folder?.id ?? null);
+      sort.setAttribute('aria-label', sortLabel); sort.title = sortLabel;
       byId('selectionName').textContent = this.snapshot[this.selected?.kind || 'folders']
         .find(r => r.id === this.selected?.id)?.name || t('workspace.select');
       const ids = this.visibleIds(), picked = ids.filter(id => this.multi.has(id)).length, master = UI.input('selectAll');
