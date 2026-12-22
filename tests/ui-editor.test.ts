@@ -101,6 +101,46 @@ test('Clear empties the file after confirmation and keeps it when declined', asy
   app.setConfirm(true); app.click(command(app, 'clearEditor()')); assert.equal(app.$('editor').value, ''); assert.equal(app.$('preview').textContent.trim(), ''); app.close();
 });
 
+test('ticking a box changes only the line it was drawn from', async () => {
+  const app = await fresh();
+  const tick = async (source:string, box:number) => {
+    app.type(source); await app.settle(150);
+    const boxes = app.document.querySelectorAll('#preview input[type=checkbox]');
+    app.click(boxes[box]); await app.settle(150);
+    return app.$('editor').value;
+  };
+  assert.equal(await tick('- plain\n- [ ] first\n\n# H\n\n- [ ] second', 1), '- plain\n- [ ] first\n\n# H\n\n- [x] second');
+  assert.equal(await tick('- plain\n- [ ] first', 0), '- plain\n- [x] first');
+  assert.equal(await tick('$$\n- [ ] not a task\n$$\n\n- [x] real', 0), '$$\n- [ ] not a task\n$$\n\n- [ ] real');
+  assert.equal(await tick('[^n]: note\n\n~~~\n- [ ] sample\n~~~\n\n1. step\n   - [ ] nested\n\n> - [ ] quoted', 0),
+    '[^n]: note\n\n~~~\n- [ ] sample\n~~~\n\n1. step\n   - [x] nested\n\n> - [ ] quoted');
+  assert.equal(await tick('1. step\n   - [ ] nested\n\n> - [ ] quoted', 1), '1. step\n   - [ ] nested\n\n> - [x] quoted');
+});
+
+test('the exported page keeps heading links, task nesting and code without the language label', async () => {
+  const app = await fresh();
+  app.type('[Usage](#usage) [Out](https://example.com)\n\n# Usage\n\n```sh\nnpm ci\n```\n\n- [ ] a\n  - [x] b'); await app.settle(150);
+  await (app.window as any).exportHtmlPage();
+  const page = new app.window.DOMParser().parseFromString((await app.lastDownloadText()).text, 'text/html');
+  const links = [...page.querySelectorAll('a')];
+  assert.equal(links[0].getAttribute('href'), '#usage'); assert.equal(links[0].hasAttribute('target'), false);
+  assert.equal(page.querySelector('h1')?.id, 'usage');
+  assert.equal(links[1].getAttribute('href'), 'https://example.com/'); assert.equal(links[1].target, '_blank');
+  assert.equal(page.querySelector('pre')?.textContent, 'npm ci');
+  assert.equal(page.querySelectorAll('.task-item .task-item > input[disabled][checked]').length, 1);
+});
+
+test('a link to a heading scrolls to it instead of opening the app again', async () => {
+  const app = await fresh();
+  app.type('[Usage](#how-to-use-it) [Again](#notes-1) [Gone](#missing)\n\n# How to use *it*?\n\n## Notes\n\n## Notes');
+  await app.settle(150);
+  const reached:string[] = [];
+  (app.window.HTMLElement.prototype as any).scrollIntoView = function () { reached.push(this.tagName + [...app.document.querySelectorAll('#preview ' + this.tagName)].indexOf(this)); };
+  const follow = (n:number) => !app.document.querySelectorAll('#preview a')[n].dispatchEvent(new app.window.MouseEvent('click', { bubbles:true, cancelable:true }));
+  assert.deepEqual([follow(0), follow(1), follow(2)], [true, true, true]);
+  assert.deepEqual(reached, ['H10', 'H21']);
+});
+
 test('task checkboxes in the preview toggle the Markdown source', async () => {
   const app = await fresh(); app.type('- [ ] one\n- [x] two'); await app.until(() => app.document.querySelectorAll('#preview .task-list input').length === 2, 'tasks', 2000);
   const box = app.document.querySelector('#preview .task-list input') as HTMLInputElement; box.checked = true; box.dispatchEvent(new app.window.Event('change', { bubbles: true }));

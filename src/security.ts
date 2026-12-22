@@ -25,7 +25,7 @@
       ALLOWED_TAGS: ['p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a', 'img',
         'ul', 'ol', 'li', 'strong', 'em', 'del', 'blockquote', 'pre', 'code', 'span', 'div',
         'table', 'thead', 'tbody', 'tr', 'th', 'td', 'input', 'button', 'sup'],
-      ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'class', 'type', 'checked'],
+      ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'class', 'type', 'checked', 'start'],
       ALLOW_DATA_ATTR: false,
       ALLOW_ARIA_ATTR: false,
       SANITIZE_NAMED_PROPS: true,
@@ -53,7 +53,7 @@
       }
       for (const input of fragment.querySelectorAll('input')) {
         if (input.type !== 'checkbox') input.remove();
-        else input.setAttribute('aria-label', input.closest('li')?.textContent.trim() || (root.Content ?
+        else input.setAttribute('aria-label', (input.nextElementSibling ?? input.closest('li'))?.textContent?.trim() || (root.Content ?
           root.Content.t('editor.task') : require('../public/markdown-preview-pro.model.json').locales.en['editor.task']));
       }
       for (const button of fragment.querySelectorAll('button')) button.type = 'button';

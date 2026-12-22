@@ -166,7 +166,9 @@ async function exportHtmlPage() {
     'h1,h2,h3{line-height:1.25}h1,h2{border-bottom:1px solid #d9e0e8;padding-bottom:.3em}code{background:#eef1f5;padding:.15em .35em;border-radius:4px}' +
     'pre{background:#eef1f5;padding:14px;border-radius:8px;overflow:auto}pre code{background:none;padding:0}' +
     'blockquote{margin:1em 0;padding:.2em 1em;border-left:4px solid #087266;background:#f2f7f6}' +
-    'table{border-collapse:collapse}th,td{border:1px solid #d9e0e8;padding:6px 12px}img{max-width:100%}a{color:#087266}';
+    'table{border-collapse:collapse}th,td{border:1px solid #d9e0e8;padding:6px 12px}img{max-width:100%}a{color:#087266}' +
+    '.align-center{text-align:center}.align-right{text-align:right}.task-list{padding-left:0}.task-item{list-style:none;padding-left:24px}' +
+    '.task-item>input{float:left;margin:.45em 0 0 -22px}.md-alert{margin:1em 0;padding:.4em 1em;border-left:4px solid #087266;background:#f2f7f6}.md-alert-title{font-weight:600}';
   const doc = '<!DOCTYPE html>\n<html lang="' + Content.locale + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data:; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">' +
     '<title>' + name.replace(/[<>&"]/g, '') + '</title><style>' + style + '</style></head><body>' + holder.innerHTML + '</body></html>\n';

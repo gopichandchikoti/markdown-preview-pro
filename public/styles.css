@@ -260,14 +260,16 @@
       border-bottom: 2px solid var(--border); background: var(--bg-hover);
     }
     .preview-content tbody td { padding: 0.5em 0.8em; border-bottom: 1px solid var(--border); }
+    .preview-content .align-center { text-align: center; }
+    .preview-content .align-right { text-align: right; }
     .preview-content tbody tr:hover { background: var(--accent-bg); }
     .preview-content hr { border: none; border-top: 2px solid var(--border); margin: 1.5em 0; }
     .preview-content img { max-width: 100%; border-radius: 6px; margin: 0.5em 0; }
 
     /* Task list */
-    .preview-content .task-list { list-style: none; padding-left: 0; }
-    .preview-content .task-list li { display: flex; align-items: flex-start; gap: 0.5em; }
-    .preview-content .task-list input[type="checkbox"] { margin-top: 0.35em; accent-color: var(--primary); width: 16px; height: 16px; cursor: pointer; }
+    .preview-content .task-list { padding-left: 0; }
+    .preview-content .task-item { list-style: none; padding-left: 24px; }
+    .preview-content .task-item > input[type="checkbox"] { float: left; margin: 0.35em 0 0 -24px; accent-color: var(--primary); width: 16px; height: 16px; cursor: pointer; }
 
     /* Alerts */
     .md-alert { padding: 0.7em 1em; margin: 0.6em 0; border-radius: 6px; border-left: 4px solid; }

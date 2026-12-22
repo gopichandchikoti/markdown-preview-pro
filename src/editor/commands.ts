@@ -97,25 +97,14 @@ function copyCode(btn:HTMLButtonElement) {
 // ══════════════════════════════════════════════
 function toggleTask(checkbox:HTMLInputElement) {
   if (editor.disabled) { checkbox.checked = !checkbox.checked; return; }
-  const text = editor.value;
-  const tasks = [];
-  let offset = 0; let fenced = false;
-  for (const line of text.split('\n')) {
-    if (line.startsWith('```')) fenced = !fenced;
-    const task = !fenced && line.match(/^(\s*[-*]\s+\[)([ xX])(\]\s+.*)/);
-    if (task) { task.index = offset; tasks.push(task); }
-    offset += line.length + 1;
-  }
-  const allCbs = preview.querySelectorAll('.task-list input[type="checkbox"]');
-  const idx = [...allCbs].indexOf(checkbox);
-  if (idx >= 0 && tasks[idx]) {
-    const match = tasks[idx];
-    const newState = checkbox.checked ? 'x' : ' ';
-    const before = text.substring(0, match.index);
-    const after = text.substring((match.index || 0) + match[0].length);
-    editor.value = before + match[1] + newState + match[3] + after;
-    debouncedRender(); saveContent();
-  }
+  // The parser puts the source line in the box's class; the line is checked again before it is changed.
+  const lines = editor.value.split('\n');
+  const number = Number(/(?:^|\s)task-(\d+)/.exec(checkbox.className)?.[1] ?? NaN);
+  const task = lines[number]?.match(/^(.*?(?:[-*+]|\d[.)])[ \t]+\[)([ xX])\]/);
+  if (!task || (task[2] !== ' ') === checkbox.checked) { checkbox.checked = !checkbox.checked; return; }
+  const at = lines.slice(0, number).reduce((sum, line) => sum + line.length + 1, 0) + task[1].length;
+  editor.setRangeText(checkbox.checked ? 'x' : ' ', at, at + 1, 'preserve');
+  debouncedRender(); saveContent();
 }
 
 // ══════════════════════════════════════════════
@@ -143,8 +132,18 @@ function exportFragment(source:string) {
   const fragment = MarkdownSecurity.sanitize(parseMD(source));
   fragment.querySelectorAll<HTMLImageElement>('img[data-remote-src]')
     .forEach(image => replaceExportImage(image, 'export.remoteOmitted'));
-  fragment.querySelectorAll('button').forEach(button => button.remove());
+  // Without the preview's styles the language label would read as part of the code.
+  fragment.querySelectorAll('button, .lang-label').forEach(element => element.remove());
   fragment.querySelectorAll('input[type=checkbox]').forEach(box => box.setAttribute('disabled', ''));
+  const headings = headingAnchors(fragment);
+  fragment.querySelectorAll<HTMLAnchorElement>('a[href]').forEach(link => {
+    const anchor = linkedAnchor(link);
+    if (!anchor) return;
+    const heading = headings.get(anchor);
+    if (heading) heading.id = anchor;
+    link.setAttribute('href', '#' + encodeURIComponent(anchor));
+    link.removeAttribute('target'); link.removeAttribute('rel');
+  });
   return fragment;
 }
 function copyHTML() {
