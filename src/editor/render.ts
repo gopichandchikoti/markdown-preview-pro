@@ -53,6 +53,25 @@ function updateCursorPos() {
   UI.html('cursorPos').textContent = Content.t('editor.cursor', { line: ln, column: col });
 }
 
+/** Headings by the anchor a [link](#like-this) uses: lower case, hyphens for spaces, -1 and -2 for repeats. */
+function headingAnchors(root:ParentNode):Map<string, HTMLElement> {
+  const anchors = new Map<string, HTMLElement>();
+  const used = new Map<string, number>();
+  root.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6').forEach(heading => {
+    const base = (heading.textContent || '').trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '').replace(/ /g, '-');
+    const count = used.get(base) ?? 0;
+    used.set(base, count + 1);
+    anchors.set(count ? base + '-' + count : base, heading);
+  });
+  return anchors;
+}
+/** The sanitizer resolves #section against this page; any other address is an ordinary link. */
+function linkedAnchor(link:HTMLAnchorElement):string|null {
+  const [page, anchor] = link.href.split('#');
+  if (!anchor || page !== document.baseURI.split('#')[0]) return null;
+  try { return decodeURIComponent(anchor).toLowerCase(); } catch { return null; }
+}
+
 function updateOutline() {
   const headings = preview.querySelectorAll('h1, h2, h3, h4, h5, h6');
   const container = UI.html('outlineContent');

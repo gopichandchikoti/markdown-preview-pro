@@ -66,3 +66,66 @@ test('mermaid fences become diagram blocks with escaped source and no code chrom
 test('local images keep their reference form for the sanitizer', () => {
   assert.match(load()('![shot](#img-0123abcd-4567)'), /<img src="#img-0123abcd-4567" alt="shot">/);
 });
+
+test('underscores inside words and addresses are text, not emphasis', () => {
+  const parse = load();
+  assert.match(parse('Call my_long_function_name and _really_ mean it'), /Call my_long_function_name and <em>really<\/em> mean it/);
+  assert.match(parse('[docs](https://example.com/a_b_c)'), /href="https:\/\/example\.com\/a_b_c"/);
+  assert.match(parse('![shot](https://example.com/my_big_image.png)'), /src="https:\/\/example\.com\/my_big_image\.png"/);
+  assert.match(parse('See https://example.com/a_b_c?q=*x* now'), /href="https:\/\/example\.com\/a_b_c\?q=\*x"/);
+  assert.match(parse('[a](https://x.com) and snake_case'), /<\/a> and snake_case/);
+});
+
+test('addresses in brackets, parentheses, sentences and link text stay complete', () => {
+  const parse = load();
+  const links = (source:string) => [...parse(source).matchAll(/<a href="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(links('<https://example.com/x?a=1&b=2>'), ['https://example.com/x?a=1&amp;b=2']);
+  assert.deepEqual(links('See (https://example.com/x).'), ['https://example.com/x']);
+  assert.deepEqual(links('https://en.wikipedia.org/wiki/Go_(game), then'), ['https://en.wikipedia.org/wiki/Go_(game)']);
+  assert.deepEqual(links('[wiki](https://en.wikipedia.org/wiki/Go_(game) "The game")'), ['https://en.wikipedia.org/wiki/Go_(game)']);
+  assert.deepEqual(links('[https://x.com](https://x.com)'), ['https://x.com']);
+  assert.deepEqual(links('[![badge](https://ci.example/b.svg)](https://ci.example)'), ['https://ci.example']);
+  assert.match(parse('[**bold** link](https://x.com)'), /<a [^>]+><strong>bold<\/strong> link<\/a>/);
+});
+
+test('backslash escapes show the character and spaced asterisks are not emphasis', () => {
+  const parse = load();
+  assert.equal(parse('\\*plain\\* \\_x\\_ \\# \\[a\\](b) \\<b\\>'), '<p>*plain* _x_ # [a](b) &lt;b&gt;</p>');
+  assert.equal(parse('5 * 3 * 2'), '<p>5 * 3 * 2</p>');
+  assert.match(parse('`` a`b ``'), /<code>a`b<\/code>/);
+  assert.match(parse('Set $5 or `$HOME` here'), /Set \$5 or <code>\$HOME<\/code> here/);
+  assert.match(parse('ends :constructor: here'), /ends :constructor: here/);
+});
+
+test('nested lists keep their levels and numbering continues around them', () => {
+  const parse = load();
+  assert.equal(parse('- a\n  - b\n    - c\n- d'), '<ul><li>a<ul><li>b<ul><li>c</li></ul></li></ul></li><li>d</li></ul>');
+  assert.equal(parse('1. one\n   - x\n2. two\n\n3. three'), '<ol><li>one<ul><li>x</li></ul></li><li>two</li><li>three</li></ol>');
+  assert.match(parse('1. Install\n\n   ```sh\n   npm ci\n   ```\n\n2. Run'), /^<ol><li>Install<pre>[\s\S]*<code>npm ci<\/code><\/pre><\/li><li>Run<\/li><\/ol>$/);
+  assert.match(parse('1. one\n\n```sh\nx\n```\n\n2. two'), /<ol start="2"><li>two<\/li><\/ol>$/);
+  assert.equal(parse('-\ta\n\t- b'), '<ul><li>a<ul><li>b</li></ul></li></ul>');
+  assert.equal(parse('- a\n\n* * *\n\nend'), '<ul><li>a</li></ul><hr><p>end</p>');
+});
+
+test('fences may use tildes or more backticks to show a fence, and inline triple backticks are not a fence', () => {
+  const parse = load();
+  assert.match(parse('````md\n```js\nx\n```\n````\nafter'), /<code>```js\nx\n```<\/code><\/pre><p>after<\/p>$/);
+  assert.match(parse('~~~\n- [ ] sample\n~~~'), /<code>- \[ \] sample<\/code>/);
+  assert.equal(parse('```code``` then text'), '<p><code>code</code> then text</p>');
+});
+
+test('table cells keep escaped pipes and column alignment; quotes hold lists', () => {
+  const parse = load();
+  const table = parse('| a \\| b | n |\n|:-:|--:|\n| x | 1 |');
+  assert.match(table, /<th class="align-center">a \| b<\/th><th class="align-right">n<\/th>/);
+  assert.equal(parse('> Steps:\n> - one\n>\n> done'), '<blockquote><p>Steps:</p><ul><li>one</li></ul><p>done</p></blockquote>');
+});
+
+test('hostile nesting and long unmatched markers finish quickly without overflowing', () => {
+  const parse = load();
+  const started = Date.now();
+  for (const mark of ['>', '> ', '- ', '*', '_', '`', '[', '![', '](', '**a ', '__a ', '~~', ' ', '(', '$a', '\\', '<https://', 'https://a)'])
+    parse(mark.repeat(Math.floor(9900 / mark.length)));
+  parse(Array.from({ length: 4000 }, (_, n) => ' '.repeat(n % 60) + '- x').join('\n'));
+  assert.ok(Date.now() - started < 4000, 'took ' + (Date.now() - started) + ' ms');
+});

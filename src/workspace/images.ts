@@ -140,14 +140,21 @@
     }
   }
   function rewriteReferences(content:string, rewrite:(id:string)=>string):string {
-    let fenced = false;
+    // Fences, math and code follow the rules in parser.ts, so only references shown as images are rewritten.
+    let fence = '';
     let math = false;
     return content.split('\n').map(line => {
-      if (!math && line.startsWith('```')) { fenced = !fenced; return line; }
-      if (!fenced && /^\$\$\s*$/.test(line)) { math = !math; return line; }
-      if (fenced || math || /^\$\$.+\$\$\s*$/.test(line)) return line;
-      return line.replace(/`[^`]*`|(?<![\\$])\$(?!\s|\$)([^$\n]*?[^\s\\$])\$(?!\d)|(?<!\\)(!\[[^\]]*\]\(#img-)([A-Za-z0-9-]{8,64})(\))/g,
-        (match, _math:string|undefined, prefix:string|undefined, id:string, suffix:string) =>
+      const mark = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}(?!.*`)|~{3,})/.exec(line)?.[1];
+      if (fence) {
+        const row = line.trim();
+        if (row.length >= fence.length && row === fence[0].repeat(row.length)) fence = '';
+        return line;
+      }
+      if (!math && mark) { fence = mark; return line; }
+      if ( /^\$\$\s*$/.test(line)) { math = !math; return line; }
+      if (math || /^\$\$.+\$\$\s*$/.test(line)) return line;
+      return line.replace(/\\[^\n]|(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)|(?<!\$)\$(?!\s|\$)([^$\n`]*?[^\s\\$`])\$(?!\d)|(!\[[^\]]*\]\(#img-)([A-Za-z0-9-]{8,64})(\))/g,
+        (match, _ticks:string|undefined, _math:string|undefined, prefix:string|undefined, id:string, suffix:string) =>
           prefix ? prefix + rewrite(id) + suffix : match);
     }).join('\n');
   }

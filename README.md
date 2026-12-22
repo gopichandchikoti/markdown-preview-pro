@@ -50,6 +50,10 @@ start it again. The local server refreshes its asset list at startup. If the por
   On narrow screens Explorer starts closed and opens as a drawer. Undo history is not restored.
 - Every active document has the existing formatting toolbar, search, outline, task toggles, statistics,
   Markdown download and sanitized HTML copy.
+- Preview supports headings, nested and numbered lists, tasks, quotes and alerts, tables with column alignment,
+  code fences (backticks or tildes), escapes, links, images and links to headings (`[Usage](#usage)`). It is a
+  compact parser, not full CommonMark: each source line is its own paragraph, and underlined headings, indented
+  code blocks, reference links and raw HTML are shown as text.
 - Preview adds basic syntax highlighting (JavaScript/TypeScript, Python, shell, SQL, CSS, JSON, Go, Rust, Java and
   C-family), footnotes (`[^1]`), and a small set of emoji shortcodes such as `:rocket:`. The highlighter is a local
   tokenizer, not a full grammar.

@@ -98,7 +98,7 @@ This copies files into IndexedDB; native file handles, write-back and directory 
 | src/files.ts | Bounded byte streams shared by both import formats |
 | src/workspace/markdown-files.ts | Markdown filename, UTF-8, byte/batch and document validation |
 | src/workspace/markdown-import.ts | File drop/picker feedback, transaction and tab activation |
-| src/parser.ts, security.ts | Preserved parser and maintained DOMPurify boundary |
+| src/parser.ts, security.ts | Compact parser (block readers, then inline rules) and maintained DOMPurify boundary |
 | src/json.ts, content.ts | Duplicate-key JSON validation and typed content adapter |
 | tools/server.ts | Exact runtime allowlist, loopback listener and response headers |
 | tools/vendor.ts, content.ts, check.ts | Locked vendor prep, model bundling and recursive checks |
@@ -408,6 +408,13 @@ output untrusted and HTML copy on the same sanitizer path. Update locked DOMPuri
 Apache-2.0/MPL-2.0 license, regenerate vendor artifacts and rerun negative tests. Add every runtime asset
 to the exact server allowlist. Change the content model and rebuild rather than hand-editing generated
 content data. Follow README recovery/backup guidance before destructive user-data operations.
+
+Parser contract, 2026-12-21: `parseMD` tries block readers in order (code, math, rule, heading, quote, table,
+list), and quotes and lists nest to 12 levels before they are shown flat. Each task box carries its source line
+as a `task-N` class; `toggleTask` checks that line again before changing it, so a stale box changes nothing.
+`rewriteReferences` in images.ts follows the same fence, code and math rules and must change with the parser.
+Nine regression tests failed on the previous parser and pass now. In Edge on one PC, a 199 kB list of 9,999
+lines parsed in 44 ms and sanitized in about 260 ms; other devices are unmeasured.
 
 Security/revision mutation checks, 2026-11-17: temporarily removing the URL-scheme guard failed the
 unsafe-destination test; removing the save revision guard failed the concurrent-save test. Each original

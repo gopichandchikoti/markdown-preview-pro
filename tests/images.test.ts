@@ -73,3 +73,11 @@ test('backups carry only referenced, valid images and survive validate round tri
   assert.equal(BackupApi.validate(BackupApi.encode({ folders: snapshot.folders, documents: [] })).images, undefined);
   void names;
 });
+test('references are rewritten only where the preview shows an image', () => {
+  const { rewriteReferences } = require('../src/workspace/images');
+  const image = '![a](#img-01234567)';
+  const shown = [image, '- step\n  ' + image, '```code``` ' + image, '`x` ' + image, '~~~\nx\n~~~\n' + image];
+  const literal = ['~~~\n' + image + '\n~~~', '````\n```\n' + image + '\n````', '- ```md\n  ' + image + '\n  ```', '``` x\n' + image, '`` ` ' + image + ' ``', '\\' + image];
+  for (const source of shown) assert.match(rewriteReferences(source, () => 'new-image'), /#img-new-image/, source);
+  for (const source of literal) assert.equal(rewriteReferences(source, () => 'new-image'), source);
+});

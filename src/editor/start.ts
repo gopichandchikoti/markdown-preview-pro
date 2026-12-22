@@ -71,11 +71,19 @@ preview.addEventListener('click', event => {
     goal?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
     return;
   }
+  const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
+  const anchor = link && linkedAnchor(link);
+  if (anchor) {
+    event.preventDefault();
+    headingAnchors(preview).get(anchor)?.scrollIntoView({
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+    return;
+  }
   const button = event.target instanceof Element ? event.target.closest('button.copy-btn') : null;
   if (button instanceof HTMLButtonElement) copyCode(button);
 });
 preview.addEventListener('change', event => {
-  if (event.target instanceof HTMLInputElement && event.target.matches('.task-list input[type="checkbox"]')) toggleTask(event.target);
+  if (event.target instanceof HTMLInputElement && event.target.matches('.task-item > input[type="checkbox"]')) toggleTask(event.target);
 });
 editor.setAttribute('aria-label', Content.t('editor.source'));
 UI.input('searchInput').setAttribute('aria-label', Content.t('editor.find'));
